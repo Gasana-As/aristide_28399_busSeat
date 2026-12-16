@@ -1,0 +1,97 @@
+SQL> 
+SQL> -- 0) Who and where am I, and when (the date proves the run is mine)
+SQL> SELECT SYS_CONTEXT('USERENV','CON_NAME')	  AS pdb_name,
+  2  	    SYS_CONTEXT('USERENV','SESSION_USER') AS username,
+  3  	    TO_CHAR(SYSDATE,'YYYY-MM-DD HH24:MI:SS') AS run_at
+  4  FROM   dual;
+
+PDB_NAME                            USERNAME             RUN_AT                                                                                                                                         
+----------------------------------- -------------------- -------------------                                                                                                                            
+B_28399_ARISTIDE_BUSSEAT_DB         ARISTIDE_ADMIN       2026-12-17 00:32:19                                                                                                                            
+
+SQL> 
+SQL> -- 1) The PDB exists and is open (READ WRITE)
+SQL> COLUMN name FORMAT A35
+SQL> SELECT name, open_mode, TO_CHAR(open_time,'YYYY-MM-DD HH24:MI') AS opened
+  2  FROM   v$pdbs;
+
+NAME                                OPEN_MODE  OPENED                                                                                                                                                   
+----------------------------------- ---------- ----------------                                                                                                                                         
+B_28399_ARISTIDE_BUSSEAT_DB         READ WRITE 2026-12-17 00:28                                                                                                                                         
+
+SQL> 
+SQL> -- 2) Default and temporary tablespace of the admin user
+SQL> COLUMN default_tablespace	 FORMAT A20
+SQL> COLUMN temporary_tablespace FORMAT A20
+SQL> SELECT username, default_tablespace, temporary_tablespace
+  2  FROM   dba_users
+  3  WHERE  username = 'ARISTIDE_ADMIN';
+
+USERNAME             DEFAULT_TABLESPACE   TEMPORARY_TABLESPACE                                                                                                                                          
+-------------------- -------------------- --------------------                                                                                                                                          
+ARISTIDE_ADMIN       BUSSEAT_DATA         BUSSEAT_TEMP                                                                                                                                                  
+
+SQL> 
+SQL> -- Quotas: expect -1 (= UNLIMITED) on BUSSEAT_DATA and BUSSEAT_IDX
+SQL> SELECT tablespace_name, max_bytes
+  2  FROM   dba_ts_quotas
+  3  WHERE  username = 'ARISTIDE_ADMIN';
+
+TABLESPACE_NAME       MAX_BYTES                                                                                                                                                                         
+-------------------- ----------                                                                                                                                                                         
+BUSSEAT_IDX                  -1                                                                                                                                                                         
+BUSSEAT_DATA                 -1                                                                                                                                                                         
+
+SQL> 
+SQL> -- 3) Each tablespace: size, autoextend, maximum size
+SQL> COLUMN tablespace_name FORMAT A15
+SQL> COLUMN file_name	    FORMAT A70
+SQL> SELECT tablespace_name,
+  2  	    file_name,
+  3  	    ROUND(bytes/1024/1024)    AS size_mb,
+  4  	    autoextensible,
+  5  	    increment_by * (SELECT TO_NUMBER(value) FROM v$parameter
+  6  			    WHERE name = 'db_block_size') / 1024 / 1024 AS next_mb,
+  7  	    ROUND(maxbytes/1024/1024) AS max_mb
+  8  FROM   dba_data_files
+  9  WHERE  tablespace_name LIKE 'BUSSEAT%'
+ 10  UNION ALL
+ 11  SELECT tablespace_name,
+ 12  	    file_name,
+ 13  	    ROUND(bytes/1024/1024),
+ 14  	    autoextensible,
+ 15  	    increment_by * (SELECT TO_NUMBER(value) FROM v$parameter
+ 16  			    WHERE name = 'db_block_size') / 1024 / 1024,
+ 17  	    ROUND(maxbytes/1024/1024)
+ 18  FROM   dba_temp_files
+ 19  WHERE  tablespace_name LIKE 'BUSSEAT%'
+ 20  ORDER  BY 1;
+
+TABLESPACE_NAME FILE_NAME                                                                 SIZE_MB AUT    NEXT_MB     MAX_MB                                                                             
+--------------- ---------------------------------------------------------------------- ---------- --- ---------- ----------                                                                             
+BUSSEAT_DATA    C:\APP\HP\PRODUCT\26AI\ORADATA\FREE\BUSSEAT\BUSSEAT_DATA01.DBF                100 YES         10       1024                                                                             
+BUSSEAT_IDX     C:\APP\HP\PRODUCT\26AI\ORADATA\FREE\BUSSEAT\BUSSEAT_IDX01.DBF                  50 YES         10        500                                                                             
+BUSSEAT_TEMP    C:\APP\HP\PRODUCT\26AI\ORADATA\FREE\BUSSEAT\BUSSEAT_TEMP01.DBF                 50 YES         10        500                                                                             
+
+SQL> -- Expected: DATA 100 MB / YES / 10 / 1024, IDX 50 / YES / 10 / 500,
+SQL> -- 	  TEMP 50 / YES / 10 / 500
+SQL> 
+SQL> -- 4) Archive log mode of the database (it is a CDB-wide setting)
+SQL> SELECT name, log_mode FROM v$database;
+
+NAME                                LOG_MODE                                                                                                                                                            
+----------------------------------- ------------                                                                                                                                                        
+FREE                                ARCHIVELOG                                                                                                                                                          
+
+SQL> 
+SQL> -- 5) Database version (26ai Free: EM Express no longer exists, see 02)
+SQL> SELECT banner_full FROM v$version;
+
+BANNER_FULL                                                                                                                                                                                             
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+Oracle AI Database 26ai Free Release 23.26.3.0.0 - Develop, Learn, and Run for Free                                                                                                                     
+Version 23.26.3.0.0                                                                                                                                                                                     
+                                                                                                                                                                                                        
+
+SQL> 
+SQL> SPOOL OFF
