@@ -1,0 +1,70 @@
+
+SQL*Loader: Release 23.26.3.0.0 - Production on Thu Dec 17 01:25:22 2026
+Version 23.26.3.0.0
+
+Copyright (c) 1982, 2026, Oracle and/or its affiliates.  All rights reserved.
+
+Control File:   database\dml\stg_taps.ctl
+Character Set UTF8 specified for all input.
+
+Data File:      data\raw\kigali_bus_taps_SIMULATED.csv
+  Bad File:     database\dml\kigali_bus_taps_SIMULATED.bad
+  Discard File:  none specified
+ 
+ (Allow all discards)
+
+Number to load: ALL
+Number to skip: 1
+Errors allowed: 0
+Bind array:     250 rows, maximum of 1048576 bytes
+Continuation:    none specified
+Path used:      Conventional
+
+Table STG_TAPS, loaded from every logical record.
+Insert option in effect for this table: TRUNCATE
+TRAILING NULLCOLS option in effect
+
+   Column Name                  Position   Len  Term Encl Datatype
+------------------------------ ---------- ----- ---- ---- ---------------------
+SRC_LINE                                                  RECNUM
+TAP_ID                              FIRST   100   ,  O(") CHARACTER            
+TRIP_NO                              NEXT   100   ,  O(") CHARACTER            
+TAP_DATETIME                         NEXT   100   ,  O(") CHARACTER            
+CARD_NUMBER                          NEXT   100   ,  O(") CHARACTER            
+PASSENGER_AGE_GROUP                  NEXT   100   ,  O(") CHARACTER            
+OPERATOR                             NEXT   100   ,  O(") CHARACTER            
+BUS_PLATE                            NEXT   100   ,  O(") CHARACTER            
+BUS_TYPE                             NEXT   100   ,  O(") CHARACTER            
+CAPACITY                             NEXT   100   ,  O(") CHARACTER            
+DRIVER_CODE                          NEXT   100   ,  O(") CHARACTER            
+DRIVER_NAME                          NEXT   100   ,  O(") CHARACTER            
+ROUTE_NO                             NEXT   100   ,  O(") CHARACTER            
+FROM_STOP                            NEXT   100   ,  O(") CHARACTER            
+TO_STOP                              NEXT   100   ,  O(") CHARACTER            
+FROM_DISTRICT                        NEXT   100   ,  O(") CHARACTER            
+TO_DISTRICT                          NEXT   100   ,  O(") CHARACTER            
+DISTANCE_KM                          NEXT   100   ,  O(") CHARACTER            
+FARE_RWF                             NEXT   100   ,  O(") CHARACTER            
+PAYMENT_MODE                         NEXT   100   ,  O(") CHARACTER            
+
+
+Table STG_TAPS:
+  41650 Rows successfully loaded.
+  0 Rows not loaded due to data errors.
+  0 Rows not loaded because all WHEN clauses were failed.
+  0 Rows not loaded because all fields were null.
+
+
+Space allocated for bind array:                 490250 bytes(250 rows)
+Read   buffer bytes: 1048576
+
+Total logical records skipped:          1
+Total logical records read:         41650
+Total logical records rejected:         0
+Total logical records discarded:        0
+
+Run began on Thu Dec 17 01:25:22 2026
+Run ended on Thu Dec 17 01:25:28 2026
+
+Elapsed time was:     00:00:06.51
+CPU time was:         00:00:01.94

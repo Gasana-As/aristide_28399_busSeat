@@ -1,0 +1,296 @@
+SQL> 
+SQL> -- ---------------------------------------------------------------------
+SQL> -- 0) Work tables (dropped first so the script can run again)
+SQL> -- ---------------------------------------------------------------------
+SQL> DROP TABLE IF EXISTS stg_taps_clean   PURGE;
+
+Table dropped.
+
+SQL> DROP TABLE IF EXISTS stg_topups_clean PURGE;
+
+Table dropped.
+
+SQL> DROP TABLE IF EXISTS stg_tap_rejects  PURGE;
+
+Table dropped.
+
+SQL> DROP TABLE IF EXISTS stg_clean_log    PURGE;
+
+Table dropped.
+
+SQL> 
+SQL> -- copy of the raw text + typed columns filled in step 9
+SQL> CREATE TABLE stg_taps_clean TABLESPACE busseat_data AS
+  2  SELECT s.*,
+  3  	    CAST(NULL AS DATE)	      AS tap_at,
+  4  	    CAST(NULL AS NUMBER(12))  AS tap_no,
+  5  	    CAST(NULL AS NUMBER(10))  AS trip_num,
+  6  	    CAST(NULL AS NUMBER(3))   AS capacity_num,
+  7  	    CAST(NULL AS NUMBER(5,1)) AS distance_num,
+  8  	    CAST(NULL AS NUMBER(6))   AS fare_num
+  9  FROM   stg_taps s;
+
+Table created.
+
+SQL> 
+SQL> CREATE TABLE stg_topups_clean TABLESPACE busseat_data AS
+  2  SELECT s.*,
+  3  	    CAST(NULL AS DATE)	      AS topup_at,
+  4  	    CAST(NULL AS NUMBER(10))  AS topup_no,
+  5  	    CAST(NULL AS NUMBER(7))   AS amount_num,
+  6  	    CAST(NULL AS NUMBER(5))   AS price_num
+  7  FROM   stg_topups s;
+
+Table created.
+
+SQL> 
+SQL> -- removed rows are kept here with the reason (nothing is lost)
+SQL> CREATE TABLE stg_tap_rejects TABLESPACE busseat_data AS
+  2  SELECT s.*, CAST(NULL AS VARCHAR2(60)) AS reject_reason
+  3  FROM   stg_taps_clean s
+  4  WHERE  1 = 0;
+
+Table created.
+
+SQL> 
+SQL> CREATE TABLE stg_clean_log (
+  2    step_no	     NUMBER(2),
+  3    step_name     VARCHAR2(70),
+  4    rows_changed  NUMBER,
+  5    logged_at     DATE DEFAULT SYSDATE
+  6  ) TABLESPACE busseat_data;
+
+Table created.
+
+SQL> 
+SQL> -- ---------------------------------------------------------------------
+SQL> -- 1..9) Cleaning steps
+SQL> -- ---------------------------------------------------------------------
+SQL> DECLARE
+  2    l_rows  NUMBER;
+  3    l_bad   NUMBER;
+  4  
+  5    PROCEDURE log_step (p_no NUMBER, p_name VARCHAR2, p_rows NUMBER) IS
+  6    BEGIN
+  7  	 INSERT INTO stg_clean_log (step_no, step_name, rows_changed)
+  8  	 VALUES (p_no, p_name, p_rows);
+  9  	 DBMS_OUTPUT.PUT_LINE('Step ' || p_no || ' - ' || RPAD(p_name, 50) ||
+ 10  			      ': ' || p_rows || ' rows changed');
+ 11    END log_step;
+ 12  BEGIN
+ 13    -- Step 1: remove spaces at both ends and hidden carriage returns
+ 14    UPDATE stg_taps_clean
+ 15    SET    from_stop    = TRIM(REPLACE(from_stop,	CHR(13))),
+ 16  	      to_stop	   = TRIM(REPLACE(to_stop,	CHR(13))),
+ 17  	      bus_type	   = TRIM(REPLACE(bus_type,	CHR(13))),
+ 18  	      fare_rwf	   = TRIM(REPLACE(fare_rwf,	CHR(13))),
+ 19  	      payment_mode = TRIM(REPLACE(payment_mode, CHR(13)))
+ 20    WHERE  from_stop    <> TRIM(REPLACE(from_stop,	 CHR(13)))
+ 21  	  OR  to_stop	   <> TRIM(REPLACE(to_stop,	 CHR(13)))
+ 22  	  OR  bus_type	   <> TRIM(REPLACE(bus_type,	 CHR(13)))
+ 23  	  OR  fare_rwf	   <> TRIM(REPLACE(fare_rwf,	 CHR(13)))
+ 24  	  OR  payment_mode <> TRIM(REPLACE(payment_mode, CHR(13)));
+ 25    l_rows := SQL%ROWCOUNT;
+ 26    UPDATE stg_topups_clean
+ 27    SET    channel	     = TRIM(REPLACE(channel,	    CHR(13))),
+ 28  	      card_price_rwf = TRIM(REPLACE(card_price_rwf, CHR(13)))
+ 29    WHERE  channel	     <> TRIM(REPLACE(channel,	     CHR(13)))
+ 30  	  OR  card_price_rwf <> TRIM(REPLACE(card_price_rwf, CHR(13)));
+ 31    log_step(1, 'Trim spaces and carriage returns', l_rows + SQL%ROWCOUNT);
+ 32  
+ 33    -- Step 2: 'downtown' -> 'Downtown' (one spelling per stop)
+ 34    UPDATE stg_taps_clean
+ 35    SET    from_stop = INITCAP(from_stop)
+ 36    WHERE  from_stop <> INITCAP(from_stop);
+ 37    log_step(2, 'Stop names to one spelling (Initcap)', SQL%ROWCOUNT);
+ 38  
+ 39    -- Step 3: 'bus' -> 'Bus', 'COASTER' -> 'Coaster'
+ 40    UPDATE stg_taps_clean
+ 41    SET    bus_type = INITCAP(bus_type)
+ 42    WHERE  bus_type <> INITCAP(bus_type);
+ 43    log_step(3, 'Bus types to one spelling (Initcap)', SQL%ROWCOUNT);
+ 44  
+ 45    -- Step 4: 'RWF 330' -> '330'
+ 46    UPDATE stg_taps_clean
+ 47    SET    fare_rwf = TRIM(REPLACE(UPPER(fare_rwf), 'RWF'))
+ 48    WHERE  UPPER(fare_rwf) LIKE 'RWF%';
+ 49    log_step(4, 'Fare text RWF 330 -> 330', SQL%ROWCOUNT);
+ 50  
+ 51    -- Step 5: payment modes to the codes allowed by ck_tap_payment_mode
+ 52    UPDATE stg_taps_clean
+ 53    SET    payment_mode = CASE payment_mode
+ 54  			       WHEN 'Bus card'	    THEN 'BUS_CARD'
+ 55  			       WHEN 'MTN MoMo (QR)' THEN 'MOMO_QR'
+ 56  			       ELSE payment_mode END;
+ 57    log_step(5, 'Payment modes to codes BUS_CARD / MOMO_QR', SQL%ROWCOUNT);
+ 58  
+ 59    -- Step 6: one name per payment channel
+ 60    UPDATE stg_topups_clean
+ 61    SET    channel = CASE WHEN UPPER(channel) = 'MOMO'   THEN 'MTN MoMo'
+ 62  			     WHEN UPPER(channel) = 'AIRTEL' THEN 'Airtel Money'
+ 63  			     ELSE channel END
+ 64    WHERE  UPPER(channel) IN ('MOMO', 'AIRTEL');
+ 65    log_step(6, 'Channels momo/MoMo/Airtel -> MTN MoMo/Airtel Money',
+ 66  		SQL%ROWCOUNT);
+ 67  
+ 68    -- Step 7: a boarding without a time gets the time of the first tap of
+ 69    -- the same trip (passengers board within 3 minutes of departure)
+ 70    UPDATE stg_taps_clean c
+ 71    SET    tap_datetime = (SELECT MIN(x.tap_datetime)
+ 72  			      FROM   stg_taps_clean x
+ 73  			      WHERE  x.trip_no = c.trip_no
+ 74  			      AND    x.tap_datetime IS NOT NULL)
+ 75    WHERE  c.tap_datetime IS NULL;
+ 76    log_step(7, 'Empty tap time -> first tap time of the trip', SQL%ROWCOUNT);
+ 77  
+ 78    -- Step 8: the same tap_id twice = a duplicate. Keep the first copy in
+ 79    -- file order (smallest src_line); move the others to the reject table.
+ 80    INSERT INTO stg_tap_rejects
+ 81    SELECT c.*, 'DUPLICATE TAP_ID'
+ 82    FROM   stg_taps_clean c
+ 83    WHERE  c.ROWID IN (SELECT rid FROM (
+ 84  			    SELECT ROWID AS rid,
+ 85  				   ROW_NUMBER() OVER (PARTITION BY tap_id
+ 86  						      ORDER BY src_line) AS copy_no
+ 87  			    FROM   stg_taps_clean)
+ 88  			  WHERE copy_no > 1);
+ 89    DELETE FROM stg_taps_clean
+ 90    WHERE  ROWID IN (SELECT rid FROM (
+ 91  			  SELECT ROWID AS rid,
+ 92  				 ROW_NUMBER() OVER (PARTITION BY tap_id
+ 93  						    ORDER BY src_line) AS copy_no
+ 94  			  FROM	 stg_taps_clean)
+ 95  			WHERE copy_no > 1);
+ 96    log_step(8, 'Duplicate taps removed (kept in STG_TAP_REJECTS)', SQL%ROWCOUNT);
+ 97  
+ 98    -- Step 9: text -> real types. First count values that would fail;
+ 99    -- stop if there are any, so they can be looked at.
+100    SELECT COUNT(*) INTO l_bad
+101    FROM   stg_taps_clean
+102    WHERE  VALIDATE_CONVERSION(tap_datetime AS DATE, 'YYYY-MM-DD HH24:MI:SS') = 0
+103  	  OR  VALIDATE_CONVERSION(tap_id      AS NUMBER) = 0
+104  	  OR  VALIDATE_CONVERSION(trip_no     AS NUMBER) = 0
+105  	  OR  VALIDATE_CONVERSION(capacity    AS NUMBER) = 0
+106  	  OR  VALIDATE_CONVERSION(distance_km AS NUMBER) = 0
+107  	  OR  VALIDATE_CONVERSION(fare_rwf    AS NUMBER) = 0;
+108    SELECT l_bad + COUNT(*) INTO l_bad
+109    FROM   stg_topups_clean
+110    WHERE  VALIDATE_CONVERSION(topup_datetime AS DATE, 'YYYY-MM-DD HH24:MI') = 0
+111  	  OR  VALIDATE_CONVERSION(topup_id   AS NUMBER) = 0
+112  	  OR  VALIDATE_CONVERSION(amount_rwf AS NUMBER) = 0;
+113    IF l_bad > 0 THEN
+114  	 RAISE_APPLICATION_ERROR(-20900, l_bad ||
+115  	   ' rows cannot be converted. Look at them before going on.');
+116    END IF;
+117  
+118    UPDATE stg_taps_clean
+119    SET    tap_at	   = TO_DATE(tap_datetime, 'YYYY-MM-DD HH24:MI:SS'),
+120  	      tap_no	   = TO_NUMBER(tap_id),
+121  	      trip_num	   = TO_NUMBER(trip_no),
+122  	      capacity_num = TO_NUMBER(capacity),
+123  	      distance_num = TO_NUMBER(distance_km),
+124  	      fare_num	   = TO_NUMBER(fare_rwf);
+125    l_rows := SQL%ROWCOUNT;
+126    UPDATE stg_topups_clean
+127    SET    topup_at	 = TO_DATE(topup_datetime, 'YYYY-MM-DD HH24:MI'),
+128  	      topup_no	 = TO_NUMBER(topup_id),
+129  	      amount_num = TO_NUMBER(amount_rwf),
+130  	      price_num  = TO_NUMBER(card_price_rwf DEFAULT NULL ON CONVERSION ERROR);
+131    log_step(9, 'Text converted to DATE and NUMBER', l_rows + SQL%ROWCOUNT);
+132  
+133    COMMIT;
+134  END;
+135  /
+Step 1 - Trim spaces and carriage returns                  : 60 rows changed                                                                                                                            
+Step 2 - Stop names to one spelling (Initcap)              : 60 rows changed                                                                                                                            
+Step 3 - Bus types to one spelling (Initcap)               : 35 rows changed                                                                                                                            
+Step 4 - Fare text RWF 330 -> 330                          : 40 rows changed                                                                                                                            
+Step 5 - Payment modes to codes BUS_CARD / MOMO_QR         : 41650 rows changed                                                                                                                         
+Step 6 - Channels momo/MoMo/Airtel -> MTN MoMo/Airtel Money: 20 rows changed                                                                                                                            
+Step 7 - Empty tap time -> first tap time of the trip      : 25 rows changed                                                                                                                            
+Step 8 - Duplicate taps removed (kept in STG_TAP_REJECTS)  : 30 rows changed                                                                                                                            
+Step 9 - Text converted to DATE and NUMBER                 : 44281 rows changed                                                                                                                         
+
+PL/SQL procedure successfully completed.
+
+SQL> 
+SQL> -- ---------------------------------------------------------------------
+SQL> -- Results
+SQL> -- ---------------------------------------------------------------------
+SQL> SET LINESIZE 200
+SQL> COLUMN step_name FORMAT A52
+SQL> SELECT step_no, step_name, rows_changed FROM stg_clean_log ORDER BY step_no;
+
+   STEP_NO STEP_NAME                                            ROWS_CHANGED                                                                                                                            
+---------- ---------------------------------------------------- ------------                                                                                                                            
+         1 Trim spaces and carriage returns                               60                                                                                                                            
+         2 Stop names to one spelling (Initcap)                           60                                                                                                                            
+         3 Bus types to one spelling (Initcap)                            35                                                                                                                            
+         4 Fare text RWF 330 -> 330                                       40                                                                                                                            
+         5 Payment modes to codes BUS_CARD / MOMO_QR                   41650                                                                                                                            
+         6 Channels momo/MoMo/Airtel -> MTN MoMo/Airtel Money             20                                                                                                                            
+         7 Empty tap time -> first tap time of the trip                   25                                                                                                                            
+         8 Duplicate taps removed (kept in STG_TAP_REJECTS)               30                                                                                                                            
+         9 Text converted to DATE and NUMBER                           44281                                                                                                                            
+
+9 rows selected.
+
+SQL> -- Expected (from the dataset card):
+SQL> --   1 trim .............. 60 (the trailing space of 'downtown ' etc.)
+SQL> --   2 stops ............. 60     3 bus types ....... 35
+SQL> --   4 fares ............. 40     5 payment modes ... 41650
+SQL> --   6 channels .......... 20     7 empty times ..... 25
+SQL> --   8 duplicates ........ 30     9 converted ....... 41620 + 2661 = 44281
+SQL> 
+SQL> -- Rows after cleaning. Expected: 41620 taps, 30 rejected, 2661 top-ups
+SQL> SELECT (SELECT COUNT(*) FROM stg_taps)	    AS raw_taps,
+  2  	    (SELECT COUNT(*) FROM stg_taps_clean)   AS clean_taps,
+  3  	    (SELECT COUNT(*) FROM stg_tap_rejects)  AS rejected_taps,
+  4  	    (SELECT COUNT(*) FROM stg_topups_clean) AS clean_topups
+  5  FROM dual;
+
+  RAW_TAPS CLEAN_TAPS REJECTED_TAPS CLEAN_TOPUPS                                                                                                                                                        
+---------- ---------- ------------- ------------                                                                                                                                                        
+     41650      41620            30         2661                                                                                                                                                        
+
+SQL> 
+SQL> -- The 5 problems are gone. Expected: all 0
+SQL> SELECT 'stop lower case + space' AS problem, COUNT(*) AS rows_left
+  2  FROM   stg_taps_clean WHERE from_stop <> INITCAP(TRIM(from_stop))
+  3  UNION ALL
+  4  SELECT 'fare stored as RWF text', COUNT(*) FROM stg_taps_clean WHERE fare_rwf LIKE 'RWF%'
+  5  UNION ALL
+  6  SELECT 'empty tap time',	       COUNT(*) FROM stg_taps_clean WHERE tap_at IS NULL
+  7  UNION ALL
+  8  SELECT 'bus_type wrong case',     COUNT(*) FROM stg_taps_clean WHERE bus_type IN ('bus', 'COASTER')
+  9  UNION ALL
+ 10  SELECT 'channel spelling',        COUNT(*) FROM stg_topups_clean
+ 11  				       WHERE channel IN ('momo', 'MoMo', 'Airtel')
+ 12  UNION ALL
+ 13  SELECT 'duplicate tap_id',        COUNT(*) - COUNT(DISTINCT tap_no) FROM stg_taps_clean;
+
+PROBLEM                  ROWS_LEFT                                                                                                                                                                      
+----------------------- ----------                                                                                                                                                                      
+stop lower case + space          0                                                                                                                                                                      
+fare stored as RWF text          0                                                                                                                                                                      
+empty tap time                   0                                                                                                                                                                      
+bus_type wrong case              0                                                                                                                                                                      
+channel spelling                 0                                                                                                                                                                      
+duplicate tap_id                 0                                                                                                                                                                      
+
+6 rows selected.
+
+SQL> 
+SQL> -- Distinct values now (expected: 4 start stops, 2 bus types, 4 channels)
+SQL> SELECT 'start stops' AS what, COUNT(DISTINCT from_stop) AS distinct_values FROM stg_taps_clean
+  2  UNION ALL SELECT 'bus types', COUNT(DISTINCT bus_type) FROM stg_taps_clean
+  3  UNION ALL SELECT 'channels',  COUNT(DISTINCT channel)  FROM stg_topups_clean;
+
+WHAT        DISTINCT_VALUES                                                                                                                                                                             
+----------- ---------------                                                                                                                                                                             
+start stops               4                                                                                                                                                                             
+bus types                 2                                                                                                                                                                             
+channels                  4                                                                                                                                                                             
+
+SQL> 
+SQL> SPOOL OFF

@@ -1,0 +1,165 @@
+SQL> 
+SQL> SELECT SYS_CONTEXT('USERENV','CON_NAME') AS pdb_name,
+  2  	    TO_CHAR(SYSDATE,'YYYY-MM-DD HH24:MI') AS run_at FROM dual;
+
+PDB_NAME                                                                                                                                                                                                
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+RUN_AT                                                                                                                                                                                                  
+----------------                                                                                                                                                                                        
+B_28399_ARISTIDE_BUSSEAT_DB                                                                                                                                                                             
+2026-12-17 02:59                                                                                                                                                                                        
+                                                                                                                                                                                                        
+
+SQL> 
+SQL> -- 1) Raw = loaded + rejected. Expected: 41650 = 41620 + 30, difference 0
+SQL> SELECT (SELECT COUNT(*) FROM stg_taps)	   AS raw_taps,
+  2  	    (SELECT COUNT(*) FROM tap)		   AS loaded_taps,
+  3  	    (SELECT COUNT(*) FROM stg_tap_rejects) AS rejected_duplicates,
+  4  	    (SELECT COUNT(*) FROM stg_taps) - (SELECT COUNT(*) FROM tap)
+  5  	  - (SELECT COUNT(*) FROM stg_tap_rejects) AS unexplained_difference
+  6  FROM dual;
+
+  RAW_TAPS LOADED_TAPS REJECTED_DUPLICATES UNEXPLAINED_DIFFERENCE                                                                                                                                       
+---------- ----------- ------------------- ----------------------                                                                                                                                       
+     41650       41620                  30                      0                                                                                                                                       
+
+SQL> 
+SQL> -- Expected: 2661 = 2661, and 2075 trips in both
+SQL> SELECT (SELECT COUNT(*) FROM stg_topups)			AS raw_topups,
+  2  	    (SELECT COUNT(*) FROM card_topup)			AS loaded_topups,
+  3  	    (SELECT COUNT(DISTINCT trip_no) FROM stg_taps)	AS raw_trips,
+  4  	    (SELECT COUNT(*) FROM trip) 			AS loaded_trips
+  5  FROM dual;
+
+RAW_TOPUPS LOADED_TOPUPS  RAW_TRIPS LOADED_TRIPS                                                                                                                                                        
+---------- ------------- ---------- ------------                                                                                                                                                        
+      2661          2661       2075         2075                                                                                                                                                        
+
+SQL> 
+SQL> -- 2) Orphans: every child row must find its parent. Expected: all 0
+SQL> SELECT 'tap without trip' AS check_name, COUNT(*) AS problems
+  2  FROM   tap x WHERE NOT EXISTS (SELECT 1 FROM trip t WHERE t.trip_id = x.trip_id)
+  3  UNION ALL
+  4  SELECT 'tap with unknown card', COUNT(*)
+  5  FROM   tap x WHERE x.card_id IS NOT NULL
+  6  AND    NOT EXISTS (SELECT 1 FROM bus_card c WHERE c.card_id = x.card_id)
+  7  UNION ALL
+  8  SELECT 'trip without route/bus', COUNT(*)
+  9  FROM   trip x WHERE NOT EXISTS (SELECT 1 FROM route r WHERE r.route_id = x.route_id)
+ 10  		      OR NOT EXISTS (SELECT 1 FROM bus b WHERE b.bus_id = x.bus_id)
+ 11  UNION ALL
+ 12  SELECT 'top-up without card/centre/channel', COUNT(*)
+ 13  FROM   card_topup x
+ 14  WHERE  NOT EXISTS (SELECT 1 FROM bus_card c WHERE c.card_id = x.card_id)
+ 15  	OR  NOT EXISTS (SELECT 1 FROM agent_center a WHERE a.center_id = x.center_id)
+ 16  	OR  NOT EXISTS (SELECT 1 FROM payment_channel p WHERE p.channel_id = x.channel_id)
+ 17  UNION ALL
+ 18  SELECT 'route without stops', COUNT(*)
+ 19  FROM   route x WHERE NOT EXISTS (SELECT 1 FROM stop s WHERE s.stop_id = x.from_stop_id)
+ 20  		       OR NOT EXISTS (SELECT 1 FROM stop s WHERE s.stop_id = x.to_stop_id)
+ 21  UNION ALL
+ 22  -- 3) business rule: no trip carries more passengers than places
+ 23  SELECT 'trip over capacity', COUNT(*)
+ 24  FROM   vw_trip_occupancy WHERE passengers > capacity;
+
+CHECK_NAME                           PROBLEMS                                                                                                                                                           
+---------------------------------- ----------                                                                                                                                                           
+tap without trip                            0                                                                                                                                                           
+tap with unknown card                       0                                                                                                                                                           
+trip without route/bus                      0                                                                                                                                                           
+top-up without card/centre/channel          0                                                                                                                                                           
+route without stops                         0                                                                                                                                                           
+trip over capacity                          0                                                                                                                                                           
+
+6 rows selected.
+
+SQL> 
+SQL> -- 4) Constraints not ENABLED or not VALIDATED. Expected: no rows selected
+SQL> SELECT table_name, constraint_name, status, validated
+  2  FROM   user_constraints
+  3  WHERE  table_name NOT LIKE 'STG%'
+  4  AND   (status <> 'ENABLED' OR validated <> 'VALIDATED');
+
+TABLE_NAME       CONSTRAINT_NAME                    STATUS   VALIDATED                                                                                                                                  
+---------------- ---------------------------------- -------- -------------                                                                                                                              
+VW_ACTIVE_CARDS  CK_VW_ACTIVE_CARDS                 ENABLED  NOT VALIDATED                                                                                                                              
+VW_ROUTE_LIST    RO_VW_ROUTE_LIST                   ENABLED  NOT VALIDATED                                                                                                                              
+
+SQL> 
+SQL> -- 5a) JOIN: 5 boardings with trip, route, bus and driver
+SQL> COLUMN driver_name FORMAT A22
+SQL> SELECT tap_id, TO_CHAR(tap_at, 'YYYY-MM-DD HH24:MI') AS tap_at, route_no,
+  2  	    from_stop, to_stop, plate_no, driver_name, fare_paid_rwf
+  3  FROM   vw_tap_details ORDER BY tap_id FETCH FIRST 5 ROWS ONLY;
+
+    TAP_ID TAP_AT           ROUTE_NO   FROM_STOP    TO_STOP          PLATE_NO     DRIVER_NAME            FARE_PAID_RWF                                                                                  
+---------- ---------------- ---------- ------------ ---------------- ------------ ---------------------- -------------                                                                                  
+         1 2026-11-01 06:28 101        Downtown     Remera           RAC 175 R    Alexis Niyonzima                 230                                                                                  
+         2 2026-11-01 06:28 101        Downtown     Remera           RAC 175 R    Alexis Niyonzima                 230                                                                                  
+         3 2026-11-01 06:26 101        Downtown     Remera           RAC 175 R    Alexis Niyonzima                 230                                                                                  
+         4 2026-11-01 06:27 101        Downtown     Remera           RAC 175 R    Alexis Niyonzima                 230                                                                                  
+         5 2026-11-01 06:28 101        Downtown     Remera           RAC 175 R    Alexis Niyonzima                 230                                                                                  
+
+SQL> 
+SQL> -- 5b) GROUP BY: money loaded per payment channel
+SQL> SELECT p.channel_name, COUNT(*) AS topups, SUM(t.amount_rwf) AS total_rwf
+  2  FROM   card_topup t JOIN payment_channel p ON p.channel_id = t.channel_id
+  3  GROUP  BY p.channel_name ORDER BY total_rwf DESC;
+
+CHANNEL_NAME             TOPUPS  TOTAL_RWF                                                                                                                                                              
+-------------------- ---------- ----------                                                                                                                                                              
+MTN MoMo                   1316    5187000                                                                                                                                                              
+Cash                        545    2343000                                                                                                                                                              
+Airtel Money                528    2173000                                                                                                                                                              
+BK                          272    1171000                                                                                                                                                              
+
+SQL> 
+SQL> -- 5c) GROUP BY + HAVING: operators with more than 600 trips
+SQL> SELECT o.operator_name, COUNT(*) AS trips
+  2  FROM   trip t JOIN bus b ON b.bus_id = t.bus_id
+  3  JOIN   operator o ON o.operator_id = b.operator_id
+  4  GROUP  BY o.operator_name HAVING COUNT(*) > 600 ORDER BY trips DESC;
+
+OPERATOR_NAME                                                     TRIPS                                                                                                                                 
+------------------------------------------------------------ ----------                                                                                                                                 
+Inyange Express                                                     696                                                                                                                                 
+Umurava Transport                                                   694                                                                                                                                 
+Isimbi Lines                                                        685                                                                                                                                 
+
+SQL> 
+SQL> -- 5d) SUBQUERY: routes fuller than the average of all routes
+SQL> SELECT route_no, ROUND(AVG(occupancy_pct), 1) AS avg_occupancy_pct
+  2  FROM   vw_trip_occupancy
+  3  GROUP  BY route_no
+  4  HAVING AVG(occupancy_pct) > (SELECT AVG(occupancy_pct) FROM vw_trip_occupancy)
+  5  ORDER  BY 2 DESC;
+
+ROUTE_NO   AVG_OCCUPANCY_PCT                                                                                                                                                                            
+---------- -----------------                                                                                                                                                                            
+102                     59.1                                                                                                                                                                            
+101                     57.7                                                                                                                                                                            
+103                     49.2                                                                                                                                                                            
+104                     41.8                                                                                                                                                                            
+
+SQL> 
+SQL> -- 5e) SUBQUERY (NOT EXISTS): stops where no route starts
+SQL> SELECT stop_name FROM stop s
+  2  WHERE  NOT EXISTS (SELECT 1 FROM route r WHERE r.from_stop_id = s.stop_id)
+  3  ORDER  BY stop_name;
+
+STOP_NAME                                                                                                                                                                                               
+------------------------------------------------------------                                                                                                                                            
+Gikondo                                                                                                                                                                                                 
+Gisozi                                                                                                                                                                                                  
+Kabuga                                                                                                                                                                                                  
+Kacyiru                                                                                                                                                                                                 
+Kanombe                                                                                                                                                                                                 
+Kicukiro Centre                                                                                                                                                                                         
+Kinyinya                                                                                                                                                                                                
+Nyamirambo                                                                                                                                                                                              
+Nyanza Kicukiro                                                                                                                                                                                         
+
+9 rows selected.
+
+SQL> 
+SQL> SPOOL OFF

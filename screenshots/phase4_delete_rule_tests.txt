@@ -1,0 +1,67 @@
+SQL> 
+SQL> DECLARE
+  2    l_trip_id   trip.trip_id%TYPE;
+  3    l_driver_id driver.driver_id%TYPE;
+  4    l_before    NUMBER;
+  5    l_after	   NUMBER;
+  6  BEGIN
+  7    -- 1) ON DELETE CASCADE: deleting a trip deletes its boardings
+  8    SELECT trip_id INTO l_trip_id FROM trip WHERE source_trip_no = 1;
+  9    SELECT COUNT(*) INTO l_before FROM tap WHERE trip_id = l_trip_id;
+ 10    DELETE FROM trip WHERE trip_id = l_trip_id;
+ 11    SELECT COUNT(*) INTO l_after  FROM tap WHERE trip_id = l_trip_id;
+ 12    DBMS_OUTPUT.PUT_LINE('CASCADE   fk_tap_trip    : boardings of trip ' || l_trip_id ||
+ 13  			    ' before = ' || l_before || ', after delete = ' || l_after);
+ 14    ROLLBACK;
+ 15  
+ 16    -- 2) ON DELETE SET NULL: deleting a driver keeps his trips,
+ 17    --    their driver_id becomes NULL
+ 18    SELECT driver_id INTO l_driver_id FROM driver WHERE driver_code = 'DRV027';
+ 19    SELECT COUNT(*) INTO l_before FROM trip WHERE driver_id = l_driver_id;
+ 20    DELETE FROM driver WHERE driver_id = l_driver_id;
+ 21    SELECT COUNT(*) INTO l_after FROM trip WHERE driver_id IS NULL;
+ 22    DBMS_OUTPUT.PUT_LINE('SET NULL  fk_trip_driver : trips of DRV027 = ' || l_before ||
+ 23  			    ', trips now without driver = ' || l_after ||
+ 24  			    ' (trips kept, link removed)');
+ 25    ROLLBACK;
+ 26  
+ 27    -- 3) NO ACTION: a route that has trips cannot be deleted
+ 28    BEGIN
+ 29  	 DELETE FROM route WHERE route_no = '101';
+ 30  	 DBMS_OUTPUT.PUT_LINE('NO ACTION fk_trip_route	: delete NOT refused (problem!)');
+ 31    EXCEPTION WHEN OTHERS THEN
+ 32  	 DBMS_OUTPUT.PUT_LINE('NO ACTION fk_trip_route	: refused -> ' || SQLERRM);
+ 33    END;
+ 34    ROLLBACK;
+ 35  
+ 36    -- 4) NO ACTION: a card with boardings and top-ups cannot be deleted
+ 37    --    (money history must never disappear; a lost card is BLOCKED)
+ 38    BEGIN
+ 39  	 DELETE FROM bus_card WHERE card_number = 'TG1479208041';
+ 40  	 DBMS_OUTPUT.PUT_LINE('NO ACTION fk_tap_bus_card: delete NOT refused (problem!)');
+ 41    EXCEPTION WHEN OTHERS THEN
+ 42  	 DBMS_OUTPUT.PUT_LINE('NO ACTION fk_tap_bus_card: refused -> ' || SQLERRM);
+ 43    END;
+ 44    ROLLBACK;
+ 45  END;
+ 46  /
+CASCADE   fk_tap_trip    : boardings of trip 1 before = 18, after delete = 0                                                                                                                            
+SET NULL  fk_trip_driver : trips of DRV027 = 54, trips now without driver = 54 (trips kept, link removed)                                                                                               
+NO ACTION fk_trip_route  : refused -> ORA-02292: integrity constraint (ARISTIDE_ADMIN.FK_TRIP_ROUTE) violated - child record found                                                                      
+NO ACTION fk_tap_bus_card: refused -> ORA-02292: integrity constraint (ARISTIDE_ADMIN.FK_CARD_TOPUP_BUS_CARD) violated - child record found                                                             
+
+PL/SQL procedure successfully completed.
+
+SQL> 
+SQL> -- Proof that nothing was lost (expected 2075 trips, 45 drivers, 41620 taps)
+SQL> SELECT (SELECT COUNT(*) FROM trip)   AS trips,
+  2  	    (SELECT COUNT(*) FROM driver) AS drivers,
+  3  	    (SELECT COUNT(*) FROM tap)	  AS taps
+  4  FROM dual;
+
+     TRIPS    DRIVERS       TAPS                                                                                                                                                                        
+---------- ---------- ----------                                                                                                                                                                        
+      2075         45      41620                                                                                                                                                                        
+
+SQL> 
+SQL> SPOOL OFF

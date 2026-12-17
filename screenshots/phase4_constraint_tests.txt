@@ -1,0 +1,128 @@
+SQL> 
+SQL> DECLARE
+  2    l_trip_id   trip.trip_id%TYPE;
+  3    l_card_id   bus_card.card_id%TYPE;
+  4    l_sold_card card_sale.card_id%TYPE;
+  5    l_route_id  route.route_id%TYPE;
+  6    l_n	   NUMBER;
+  7  
+  8    PROCEDURE show (p_test VARCHAR2, p_msg VARCHAR2) IS
+  9    BEGIN
+ 10  	 DBMS_OUTPUT.PUT_LINE(RPAD(p_test, 38) || ' -> ' || p_msg);
+ 11    END;
+ 12  BEGIN
+ 13    SELECT trip_id  INTO l_trip_id  FROM trip     WHERE source_trip_no = 1;
+ 14    SELECT card_id  INTO l_card_id  FROM bus_card WHERE card_number = 'TG1479208041';
+ 15    SELECT MIN(card_id) INTO l_sold_card FROM card_sale;
+ 16    SELECT route_id INTO l_route_id FROM route    WHERE route_no = '101';
+ 17  
+ 18    -- 1) PRIMARY KEY: a district id that already exists
+ 19    BEGIN
+ 20  	 INSERT INTO district (district_id, district_name) VALUES (1, 'Test District');
+ 21  	 show('PK  pk_district', 'NOT refused (problem!)');
+ 22    EXCEPTION WHEN OTHERS THEN show('PK  pk_district', SQLERRM);
+ 23    END;
+ 24  
+ 25    -- 2) FOREIGN KEY: a boarding on a trip that does not exist
+ 26    BEGIN
+ 27  	 INSERT INTO tap (trip_id, card_id, fare_paid_rwf, payment_mode)
+ 28  	 VALUES (-1, l_card_id, 230, 'BUS_CARD');
+ 29  	 show('FK  fk_tap_trip', 'NOT refused (problem!)');
+ 30    EXCEPTION WHEN OTHERS THEN show('FK  fk_tap_trip', SQLERRM);
+ 31    END;
+ 32  
+ 33    -- 3) NOT NULL: a trip without a departure time
+ 34    BEGIN
+ 35  	 INSERT INTO trip (route_id, bus_id, departure_at)
+ 36  	 SELECT route_id, bus_id, NULL FROM trip WHERE trip_id = l_trip_id;
+ 37  	 show('NN  nn_trip_departure_at', 'NOT refused (problem!)');
+ 38    EXCEPTION WHEN OTHERS THEN show('NN  nn_trip_departure_at', SQLERRM);
+ 39    END;
+ 40  
+ 41    -- 4) UNIQUE: a second bus with plate RAC 175 R
+ 42    BEGIN
+ 43  	 INSERT INTO bus (plate_no, bus_type_id, operator_id)
+ 44  	 SELECT 'RAC 175 R', bus_type_id, operator_id FROM bus WHERE ROWNUM = 1;
+ 45  	 show('UQ  uq_bus_plate_no', 'NOT refused (problem!)');
+ 46    EXCEPTION WHEN OTHERS THEN show('UQ  uq_bus_plate_no', SQLERRM);
+ 47    END;
+ 48  
+ 49    -- 5) UNIQUE: selling the same card a second time
+ 50    BEGIN
+ 51  	 INSERT INTO card_sale (card_id, center_id)
+ 52  	 SELECT l_sold_card, center_id FROM agent_center WHERE ROWNUM = 1;
+ 53  	 show('UQ  uq_card_sale_card_id', 'NOT refused (problem!)');
+ 54    EXCEPTION WHEN OTHERS THEN show('UQ  uq_card_sale_card_id', SQLERRM);
+ 55    END;
+ 56  
+ 57    -- 6) CHECK: a plate that is not in the Rwandan format
+ 58    BEGIN
+ 59  	 UPDATE bus SET plate_no = 'ABC123' WHERE ROWNUM = 1;
+ 60  	 show('CK  ck_bus_plate_no', 'NOT refused (problem!)');
+ 61    EXCEPTION WHEN OTHERS THEN show('CK  ck_bus_plate_no', SQLERRM);
+ 62    END;
+ 63  
+ 64    -- 7) CHECK: a bus type with 0 places
+ 65    BEGIN
+ 66  	 UPDATE bus_type SET capacity = 0 WHERE type_name = 'Bus';
+ 67  	 show('CK  ck_bus_type_capacity', 'NOT refused (problem!)');
+ 68    EXCEPTION WHEN OTHERS THEN show('CK  ck_bus_type_capacity', SQLERRM);
+ 69    END;
+ 70  
+ 71    -- 8) CHECK: a card boarding without a card
+ 72    BEGIN
+ 73  	 INSERT INTO tap (trip_id, card_id, fare_paid_rwf, payment_mode)
+ 74  	 VALUES (l_trip_id, NULL, 230, 'BUS_CARD');
+ 75  	 show('CK  ck_tap_card_matches_mode', 'NOT refused (problem!)');
+ 76    EXCEPTION WHEN OTHERS THEN show('CK  ck_tap_card_matches_mode', SQLERRM);
+ 77    END;
+ 78  
+ 79    -- 9) CHECK: a route that starts and ends at the same stop
+ 80    BEGIN
+ 81  	 UPDATE route SET to_stop_id = from_stop_id WHERE route_id = l_route_id;
+ 82  	 show('CK  ck_route_stops_differ', 'NOT refused (problem!)');
+ 83    EXCEPTION WHEN OTHERS THEN show('CK  ck_route_stops_differ', SQLERRM);
+ 84    END;
+ 85  
+ 86    -- 10) CHECK: a top-up of 50 RWF (minimum is 100)
+ 87    BEGIN
+ 88  	 INSERT INTO card_topup (card_id, center_id, channel_id, amount_rwf)
+ 89  	 SELECT l_card_id, MIN(center_id), MIN(channel_id), 50
+ 90  	 FROM	agent_center, payment_channel;
+ 91  	 show('CK  ck_card_topup_amount_rwf', 'NOT refused (problem!)');
+ 92    EXCEPTION WHEN OTHERS THEN show('CK  ck_card_topup_amount_rwf', SQLERRM);
+ 93    END;
+ 94  
+ 95    -- 11) DEFAULT: a new card gets status ACTIVE and balance 0
+ 96    INSERT INTO bus_card (card_number, age_group) VALUES ('TG0000000001', '25-34');
+ 97    SELECT COUNT(*) INTO l_n FROM bus_card
+ 98    WHERE  card_number = 'TG0000000001' AND card_status = 'ACTIVE' AND balance_rwf = 0;
+ 99    show('DF  bus_card defaults', CASE WHEN l_n = 1
+100  	    THEN 'DEFAULT applied (card_status = ACTIVE, balance_rwf = 0)'
+101  	    ELSE 'DEFAULT NOT applied (problem!)' END);
+102  
+103    ROLLBACK;   -- leave the data exactly as it was
+104  END;
+105  /
+PK  pk_district                        -> ORA-00001: unique constraint (ARISTIDE_ADMIN.PK_DISTRICT) violated on table ARISTIDE_ADMIN.DISTRICT columns (DISTRICT_ID)
+ORA-03301: (ORA-00001 details) row  
+with column values (DISTRICT_ID:1) already exists                                                                                                                                                       
+FK  fk_tap_trip                        -> ORA-02291: integrity constraint (ARISTIDE_ADMIN.FK_TAP_TRIP) violated - parent key not found                                                                  
+NN  nn_trip_departure_at               -> ORA-01400: cannot insert NULL into ("ARISTIDE_ADMIN"."TRIP"."DEPARTURE_AT")                                                                                   
+UQ  uq_bus_plate_no                    -> ORA-00001: unique constraint (ARISTIDE_ADMIN.UQ_BUS_PLATE_NO) violated on table ARISTIDE_ADMIN.BUS columns (PLATE_NO)
+ORA-03301: (ORA-00001 details) row with 
+column values (PLATE_NO:'RAC 175 R') already exists                                                                                                                                                     
+UQ  uq_card_sale_card_id               -> ORA-00001: unique constraint (ARISTIDE_ADMIN.UQ_CARD_SALE_CARD_ID) violated on table ARISTIDE_ADMIN.CARD_SALE columns (CARD_ID)
+ORA-03301: (ORA-00001 details)
+row with column values (CARD_ID:3) already exists                                                                                                                                                       
+CK  ck_bus_plate_no                    -> ORA-02290: check constraint (ARISTIDE_ADMIN.CK_BUS_PLATE_NO) violated                                                                                         
+CK  ck_bus_type_capacity               -> ORA-02290: check constraint (ARISTIDE_ADMIN.CK_BUS_TYPE_CAPACITY) violated                                                                                    
+CK  ck_tap_card_matches_mode           -> ORA-02290: check constraint (ARISTIDE_ADMIN.CK_TAP_CARD_MATCHES_MODE) violated                                                                                
+CK  ck_route_stops_differ              -> ORA-02290: check constraint (ARISTIDE_ADMIN.CK_ROUTE_STOPS_DIFFER) violated                                                                                   
+CK  ck_card_topup_amount_rwf           -> ORA-02290: check constraint (ARISTIDE_ADMIN.CK_CARD_TOPUP_AMOUNT_RWF) violated                                                                                
+DF  bus_card defaults                  -> DEFAULT applied (card_status = ACTIVE, balance_rwf = 0)                                                                                                       
+
+PL/SQL procedure successfully completed.
+
+SQL> 
+SQL> SPOOL OFF

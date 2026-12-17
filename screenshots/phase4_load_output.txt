@@ -1,0 +1,250 @@
+SQL> 
+SQL> -- Start from empty tables (children first) so the script can run again
+SQL> DELETE FROM tap;
+
+0 rows deleted.
+
+SQL> DELETE FROM card_topup;
+
+0 rows deleted.
+
+SQL> DELETE FROM card_sale;
+
+0 rows deleted.
+
+SQL> DELETE FROM trip;
+
+0 rows deleted.
+
+SQL> DELETE FROM bus_card;
+
+0 rows deleted.
+
+SQL> DELETE FROM bus;
+
+0 rows deleted.
+
+SQL> DELETE FROM driver;
+
+0 rows deleted.
+
+SQL> DELETE FROM route;
+
+0 rows deleted.
+
+SQL> DELETE FROM agent_center;
+
+0 rows deleted.
+
+SQL> DELETE FROM stop;
+
+0 rows deleted.
+
+SQL> DELETE FROM payment_channel;
+
+0 rows deleted.
+
+SQL> DELETE FROM bus_type;
+
+0 rows deleted.
+
+SQL> DELETE FROM operator;
+
+0 rows deleted.
+
+SQL> DELETE FROM district;
+
+0 rows deleted.
+
+SQL> 
+SQL> -- 1) DISTRICT: every district named in either file
+SQL> INSERT INTO district (district_name)
+  2  SELECT from_district FROM stg_taps_clean
+  3  UNION
+  4  SELECT to_district   FROM stg_taps_clean
+  5  UNION
+  6  SELECT center_district FROM stg_topups_clean;
+
+3 rows created.
+
+SQL> 
+SQL> -- 2) STOP: every start and end stop, with its district
+SQL> INSERT INTO stop (stop_name, district_id)
+  2  SELECT s.stop_name, d.district_id
+  3  FROM  (SELECT from_stop AS stop_name, from_district AS district_name FROM stg_taps_clean
+  4  	    UNION
+  5  	    SELECT to_stop, to_district FROM stg_taps_clean) s
+  6  JOIN   district d ON d.district_name = s.district_name;
+
+13 rows created.
+
+SQL> 
+SQL> -- 3) OPERATOR
+SQL> INSERT INTO operator (operator_name)
+  2  SELECT DISTINCT operator FROM stg_taps_clean;
+
+3 rows created.
+
+SQL> 
+SQL> -- 4) BUS_TYPE: one capacity per type (Bus 70, Coaster 30)
+SQL> INSERT INTO bus_type (type_name, capacity)
+  2  SELECT bus_type, MAX(capacity_num)
+  3  FROM   stg_taps_clean
+  4  GROUP  BY bus_type
+  5  HAVING COUNT(DISTINCT capacity_num) = 1;
+
+2 rows created.
+
+SQL> 
+SQL> -- 5) PAYMENT_CHANNEL
+SQL> INSERT INTO payment_channel (channel_name)
+  2  SELECT DISTINCT channel FROM stg_topups_clean;
+
+4 rows created.
+
+SQL> 
+SQL> -- 6) AGENT_CENTER with its district
+SQL> INSERT INTO agent_center (center_name, district_id)
+  2  SELECT s.agent_center, d.district_id
+  3  FROM  (SELECT DISTINCT agent_center, center_district FROM stg_topups_clean) s
+  4  JOIN   district d ON d.district_name = s.center_district;
+
+6 rows created.
+
+SQL> 
+SQL> -- 7) ROUTE: number, two stops, distance, fare
+SQL> INSERT INTO route (route_no, from_stop_id, to_stop_id, distance_km, fare_rwf)
+  2  SELECT s.route_no, f.stop_id, t.stop_id, s.distance_num, s.fare_num
+  3  FROM  (SELECT DISTINCT route_no, from_stop, to_stop, distance_num, fare_num
+  4  	    FROM   stg_taps_clean) s
+  5  JOIN   stop f ON f.stop_name = s.from_stop
+  6  JOIN   stop t ON t.stop_name = s.to_stop;
+
+12 rows created.
+
+SQL> 
+SQL> -- 8) BUS: plate, type, operator
+SQL> INSERT INTO bus (plate_no, bus_type_id, operator_id)
+  2  SELECT s.bus_plate, bt.bus_type_id, o.operator_id
+  3  FROM  (SELECT DISTINCT bus_plate, bus_type, operator FROM stg_taps_clean) s
+  4  JOIN   bus_type bt ON bt.type_name     = s.bus_type
+  5  JOIN   operator o	ON o.operator_name  = s.operator;
+
+36 rows created.
+
+SQL> 
+SQL> -- 9) DRIVER: code, name, employer
+SQL> INSERT INTO driver (driver_code, full_name, operator_id)
+  2  SELECT s.driver_code, s.driver_name, o.operator_id
+  3  FROM  (SELECT DISTINCT driver_code, driver_name, operator FROM stg_taps_clean) s
+  4  JOIN   operator o ON o.operator_name = s.operator;
+
+45 rows created.
+
+SQL> 
+SQL> -- 10) BUS_CARD: every card number, with the holder's age group
+SQL> INSERT INTO bus_card (card_number, age_group)
+  2  SELECT card_number, MAX(passenger_age_group)
+  3  FROM   stg_taps_clean
+  4  WHERE  card_number IS NOT NULL
+  5  GROUP  BY card_number;
+
+900 rows created.
+
+SQL> 
+SQL> -- 11) TRIP: departure = first tap of the trip, cut to the minute
+SQL> INSERT INTO trip (source_trip_no, route_id, bus_id, driver_id, departure_at)
+  2  SELECT s.trip_num, r.route_id, b.bus_id, dr.driver_id, s.departure_at
+  3  FROM  (SELECT trip_num,
+  4  		   MAX(route_no)    AS route_no,
+  5  		   MAX(bus_plate)   AS bus_plate,
+  6  		   MAX(driver_code) AS driver_code,
+  7  		   TRUNC(MIN(tap_at), 'MI') AS departure_at
+  8  	    FROM   stg_taps_clean
+  9  	    GROUP  BY trip_num) s
+ 10  JOIN   route  r  ON r.route_no	= s.route_no
+ 11  JOIN   bus    b  ON b.plate_no	= s.bus_plate
+ 12  JOIN   driver dr ON dr.driver_code = s.driver_code;
+
+2075 rows created.
+
+SQL> 
+SQL> -- 12) TAP: each boarding; card is NULL for MoMo QR payments
+SQL> INSERT INTO tap (tap_id, trip_id, card_id, tap_at, fare_paid_rwf, payment_mode)
+  2  SELECT s.tap_no, t.trip_id, c.card_id, s.tap_at, s.fare_num, s.payment_mode
+  3  FROM   stg_taps_clean s
+  4  JOIN   trip t	    ON t.source_trip_no = s.trip_num
+  5  LEFT JOIN bus_card c   ON c.card_number	= s.card_number;
+
+41620 rows created.
+
+SQL> 
+SQL> -- 13) CARD_TOPUP: each load of money
+SQL> INSERT INTO card_topup (topup_id, card_id, center_id, channel_id, amount_rwf, topup_at)
+  2  SELECT s.topup_no, c.card_id, a.center_id, p.channel_id, s.amount_num, s.topup_at
+  3  FROM   stg_topups_clean s
+  4  JOIN   bus_card c	      ON c.card_number	= s.card_number
+  5  JOIN   agent_center a    ON a.center_name	= s.agent_center
+  6  JOIN   payment_channel p ON p.channel_name = s.channel;
+
+2661 rows created.
+
+SQL> 
+SQL> -- 14) CARD_SALE: the top-up rows marked "card sold here"
+SQL> INSERT INTO card_sale (card_id, center_id, sold_at, price_rwf)
+  2  SELECT c.card_id, a.center_id, s.topup_at, s.price_num
+  3  FROM   stg_topups_clean s
+  4  JOIN   bus_card c	   ON c.card_number = s.card_number
+  5  JOIN   agent_center a ON a.center_name = s.agent_center
+  6  WHERE  s.card_sold_here = 'Y';
+
+383 rows created.
+
+SQL> 
+SQL> COMMIT;
+
+Commit complete.
+
+SQL> 
+SQL> -- ---------------------------------------------------------------------
+SQL> -- Row counts. Expected: DISTRICT 3, STOP 13, OPERATOR 3, BUS_TYPE 2,
+SQL> -- PAYMENT_CHANNEL 4, AGENT_CENTER 6, ROUTE 12, BUS 36, DRIVER 45,
+SQL> -- BUS_CARD 900, TRIP 2075, TAP 41620, CARD_TOPUP 2661, CARD_SALE 383
+SQL> -- ---------------------------------------------------------------------
+SQL> COLUMN table_name FORMAT A16
+SQL> SELECT 'DISTRICT' AS table_name, COUNT(*) AS row_count FROM district
+  2  UNION ALL SELECT 'STOP',		 COUNT(*) FROM stop
+  3  UNION ALL SELECT 'OPERATOR',	 COUNT(*) FROM operator
+  4  UNION ALL SELECT 'BUS_TYPE',	 COUNT(*) FROM bus_type
+  5  UNION ALL SELECT 'PAYMENT_CHANNEL', COUNT(*) FROM payment_channel
+  6  UNION ALL SELECT 'AGENT_CENTER',	 COUNT(*) FROM agent_center
+  7  UNION ALL SELECT 'ROUTE',		 COUNT(*) FROM route
+  8  UNION ALL SELECT 'BUS',		 COUNT(*) FROM bus
+  9  UNION ALL SELECT 'DRIVER', 	 COUNT(*) FROM driver
+ 10  UNION ALL SELECT 'BUS_CARD',	 COUNT(*) FROM bus_card
+ 11  UNION ALL SELECT 'TRIP',		 COUNT(*) FROM trip
+ 12  UNION ALL SELECT 'TAP',		 COUNT(*) FROM tap
+ 13  UNION ALL SELECT 'CARD_TOPUP',	 COUNT(*) FROM card_topup
+ 14  UNION ALL SELECT 'CARD_SALE',	 COUNT(*) FROM card_sale;
+
+TABLE_NAME        ROW_COUNT                                                                                                                                                                             
+---------------- ----------                                                                                                                                                                             
+DISTRICT                  3                                                                                                                                                                             
+STOP                     13                                                                                                                                                                             
+OPERATOR                  3                                                                                                                                                                             
+BUS_TYPE                  2                                                                                                                                                                             
+PAYMENT_CHANNEL           4                                                                                                                                                                             
+AGENT_CENTER              6                                                                                                                                                                             
+ROUTE                    12                                                                                                                                                                             
+BUS                      36                                                                                                                                                                             
+DRIVER                   45                                                                                                                                                                             
+BUS_CARD                900                                                                                                                                                                             
+TRIP                   2075                                                                                                                                                                             
+TAP                   41620                                                                                                                                                                             
+CARD_TOPUP             2661                                                                                                                                                                             
+CARD_SALE               383                                                                                                                                                                             
+
+14 rows selected.
+
+SQL> 
+SQL> SPOOL OFF

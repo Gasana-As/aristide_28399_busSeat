@@ -1,0 +1,216 @@
+SQL> 
+SQL> -- Fresh statistics so the optimizer knows the real row counts
+SQL> EXEC DBMS_STATS.GATHER_SCHEMA_STATS(USER);
+
+PL/SQL procedure successfully completed.
+
+SQL> 
+SQL> -- ---------------------------------------------------------------------
+SQL> -- 1) Plan BEFORE: "which trips left on 5 November 2026?"
+SQL> --    TRUNC(departure_at) hides the column, so no normal index can help.
+SQL> -- ---------------------------------------------------------------------
+SQL> EXPLAIN PLAN SET STATEMENT_ID = 'BEFORE_IDX' FOR
+  2    SELECT trip_id, route_id, departure_at
+  3    FROM   trip
+  4    WHERE  TRUNC(departure_at) = DATE '2026-11-05';
+
+Explained.
+
+SQL> 
+SQL> SELECT * FROM TABLE(DBMS_XPLAN.DISPLAY(NULL, 'BEFORE_IDX', 'BASIC +ROWS +COST'));
+
+PLAN_TABLE_OUTPUT                                                                                                                                                                                       
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+Plan hash value: 1313992055                                                                                                                                                                             
+                                                                                                                                                                                                        
+-------------------------------------------------------                                                                                                                                                 
+| Id  | Operation         | Name | Rows  | Cost (%CPU)|                                                                                                                                                 
+-------------------------------------------------------                                                                                                                                                 
+|   0 | SELECT STATEMENT  |      |    21 |     5   (0)|                                                                                                                                                 
+|   1 |  TABLE ACCESS FULL| TRIP |    21 |     5   (0)|                                                                                                                                                 
+-------------------------------------------------------                                                                                                                                                 
+
+8 rows selected.
+
+SQL> -- Expected: TABLE ACCESS FULL on TRIP (all 2,075 rows read)
+SQL> 
+SQL> -- ---------------------------------------------------------------------
+SQL> -- 2) Foreign-key indexes (fast joins, and no full-table lock when a
+SQL> --    parent row is deleted or its key changes)
+SQL> -- ---------------------------------------------------------------------
+SQL> CREATE INDEX idx_stop_district_id		ON stop (district_id)	      TABLESPACE busseat_idx;
+
+Index created.
+
+SQL> CREATE INDEX idx_agent_center_district_id	ON agent_center (district_id) TABLESPACE busseat_idx;
+
+Index created.
+
+SQL> CREATE INDEX idx_route_from_stop_id	ON route (from_stop_id)       TABLESPACE busseat_idx;
+
+Index created.
+
+SQL> CREATE INDEX idx_route_to_stop_id		ON route (to_stop_id)	      TABLESPACE busseat_idx;
+
+Index created.
+
+SQL> CREATE INDEX idx_bus_bus_type_id		ON bus (bus_type_id)	      TABLESPACE busseat_idx;
+
+Index created.
+
+SQL> CREATE INDEX idx_bus_operator_id		ON bus (operator_id)	      TABLESPACE busseat_idx;
+
+Index created.
+
+SQL> CREATE INDEX idx_driver_operator_id	ON driver (operator_id)       TABLESPACE busseat_idx;
+
+Index created.
+
+SQL> CREATE INDEX idx_trip_bus_id		ON trip (bus_id)	      TABLESPACE busseat_idx;
+
+Index created.
+
+SQL> CREATE INDEX idx_trip_driver_id		ON trip (driver_id)	      TABLESPACE busseat_idx;
+
+Index created.
+
+SQL> CREATE INDEX idx_tap_trip_id		ON tap (trip_id)	      TABLESPACE busseat_idx;
+
+Index created.
+
+SQL> CREATE INDEX idx_tap_card_id		ON tap (card_id)	      TABLESPACE busseat_idx;
+
+Index created.
+
+SQL> CREATE INDEX idx_card_topup_center_id	ON card_topup (center_id)     TABLESPACE busseat_idx;
+
+Index created.
+
+SQL> CREATE INDEX idx_card_topup_channel_id	ON card_topup (channel_id)    TABLESPACE busseat_idx;
+
+Index created.
+
+SQL> CREATE INDEX idx_card_sale_center_id	ON card_sale (center_id)      TABLESPACE busseat_idx;
+
+Index created.
+
+SQL> 
+SQL> -- COMPOSITE: "trips of route X between two dates" (reports, risk)
+SQL> -- It also covers the foreign key trip.route_id (route_id is first).
+SQL> CREATE INDEX idx_trip_route_departure
+  2    ON trip (route_id, departure_at) TABLESPACE busseat_idx;
+
+Index created.
+
+SQL> 
+SQL> -- COMPOSITE: "top-up history of one card, newest first"
+SQL> -- It also covers the foreign key card_topup.card_id.
+SQL> CREATE INDEX idx_card_topup_card_time
+  2    ON card_topup (card_id, topup_at) TABLESPACE busseat_idx;
+
+Index created.
+
+SQL> 
+SQL> -- FUNCTION-BASED: search trips by calendar day
+SQL> CREATE INDEX idx_trip_departure_day
+  2    ON trip (TRUNC(departure_at)) TABLESPACE busseat_idx;
+
+Index created.
+
+SQL> 
+SQL> EXEC DBMS_STATS.GATHER_TABLE_STATS(USER, 'TRIP', cascade => TRUE);
+
+PL/SQL procedure successfully completed.
+
+SQL> 
+SQL> -- ---------------------------------------------------------------------
+SQL> -- 3) Plan AFTER (same query)
+SQL> -- ---------------------------------------------------------------------
+SQL> EXPLAIN PLAN SET STATEMENT_ID = 'AFTER_IDX' FOR
+  2    SELECT trip_id, route_id, departure_at
+  3    FROM   trip
+  4    WHERE  TRUNC(departure_at) = DATE '2026-11-05';
+
+Explained.
+
+SQL> 
+SQL> SELECT * FROM TABLE(DBMS_XPLAN.DISPLAY(NULL, 'AFTER_IDX', 'BASIC +ROWS +COST'));
+
+PLAN_TABLE_OUTPUT                                                                                                                                                                                       
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+Plan hash value: 3627980453                                                                                                                                                                             
+                                                                                                                                                                                                        
+-------------------------------------------------------------------------------------------                                                                                                             
+| Id  | Operation                           | Name                   | Rows  | Cost (%CPU)|                                                                                                             
+-------------------------------------------------------------------------------------------                                                                                                             
+|   0 | SELECT STATEMENT                    |                        |    69 |     2   (0)|                                                                                                             
+|   1 |  TABLE ACCESS BY INDEX ROWID BATCHED| TRIP                   |    69 |     2   (0)|                                                                                                             
+|   2 |   INDEX RANGE SCAN                  | IDX_TRIP_DEPARTURE_DAY |    69 |     1   (0)|                                                                                                             
+-------------------------------------------------------------------------------------------                                                                                                             
+
+9 rows selected.
+
+SQL> -- Expected: INDEX RANGE SCAN on IDX_TRIP_DEPARTURE_DAY, lower cost
+SQL> 
+SQL> -- ---------------------------------------------------------------------
+SQL> -- 4) All my indexes and their tablespace (expect BUSSEAT_IDX)
+SQL> -- ---------------------------------------------------------------------
+SQL> COLUMN index_name	    FORMAT A32
+SQL> COLUMN table_name	    FORMAT A16
+SQL> COLUMN index_type	    FORMAT A22
+SQL> COLUMN tablespace_name FORMAT A12
+SQL> SELECT index_name, table_name, index_type, uniqueness, tablespace_name
+  2  FROM   user_indexes
+  3  WHERE  table_name NOT LIKE 'STG%'
+  4  ORDER  BY table_name, index_name;
+
+INDEX_NAME                       TABLE_NAME       INDEX_TYPE             UNIQUENES TABLESPACE_N                                                                                                         
+-------------------------------- ---------------- ---------------------- --------- ------------                                                                                                         
+IDX_AGENT_CENTER_DISTRICT_ID     AGENT_CENTER     NORMAL                 NONUNIQUE BUSSEAT_IDX                                                                                                          
+PK_AGENT_CENTER                  AGENT_CENTER     NORMAL                 UNIQUE    BUSSEAT_IDX                                                                                                          
+UQ_AGENT_CENTER_CENTER_NAME      AGENT_CENTER     NORMAL                 UNIQUE    BUSSEAT_IDX                                                                                                          
+IDX_BUS_BUS_TYPE_ID              BUS              NORMAL                 NONUNIQUE BUSSEAT_IDX                                                                                                          
+IDX_BUS_OPERATOR_ID              BUS              NORMAL                 NONUNIQUE BUSSEAT_IDX                                                                                                          
+PK_BUS                           BUS              NORMAL                 UNIQUE    BUSSEAT_IDX                                                                                                          
+UQ_BUS_PLATE_NO                  BUS              NORMAL                 UNIQUE    BUSSEAT_IDX                                                                                                          
+PK_BUS_CARD                      BUS_CARD         NORMAL                 UNIQUE    BUSSEAT_IDX                                                                                                          
+UQ_BUS_CARD_CARD_NUMBER          BUS_CARD         NORMAL                 UNIQUE    BUSSEAT_IDX                                                                                                          
+PK_BUS_TYPE                      BUS_TYPE         NORMAL                 UNIQUE    BUSSEAT_IDX                                                                                                          
+UQ_BUS_TYPE_TYPE_NAME            BUS_TYPE         NORMAL                 UNIQUE    BUSSEAT_IDX                                                                                                          
+IDX_CARD_SALE_CENTER_ID          CARD_SALE        NORMAL                 NONUNIQUE BUSSEAT_IDX                                                                                                          
+PK_CARD_SALE                     CARD_SALE        NORMAL                 UNIQUE    BUSSEAT_IDX                                                                                                          
+UQ_CARD_SALE_CARD_ID             CARD_SALE        NORMAL                 UNIQUE    BUSSEAT_IDX                                                                                                          
+IDX_CARD_TOPUP_CARD_TIME         CARD_TOPUP       NORMAL                 NONUNIQUE BUSSEAT_IDX                                                                                                          
+IDX_CARD_TOPUP_CENTER_ID         CARD_TOPUP       NORMAL                 NONUNIQUE BUSSEAT_IDX                                                                                                          
+IDX_CARD_TOPUP_CHANNEL_ID        CARD_TOPUP       NORMAL                 NONUNIQUE BUSSEAT_IDX                                                                                                          
+PK_CARD_TOPUP                    CARD_TOPUP       NORMAL                 UNIQUE    BUSSEAT_IDX                                                                                                          
+PK_DISTRICT                      DISTRICT         NORMAL                 UNIQUE    BUSSEAT_IDX                                                                                                          
+UQ_DISTRICT_DISTRICT_NAME        DISTRICT         NORMAL                 UNIQUE    BUSSEAT_IDX                                                                                                          
+IDX_DRIVER_OPERATOR_ID           DRIVER           NORMAL                 NONUNIQUE BUSSEAT_IDX                                                                                                          
+PK_DRIVER                        DRIVER           NORMAL                 UNIQUE    BUSSEAT_IDX                                                                                                          
+UQ_DRIVER_DRIVER_CODE            DRIVER           NORMAL                 UNIQUE    BUSSEAT_IDX                                                                                                          
+PK_OPERATOR                      OPERATOR         NORMAL                 UNIQUE    BUSSEAT_IDX                                                                                                          
+UQ_OPERATOR_OPERATOR_NAME        OPERATOR         NORMAL                 UNIQUE    BUSSEAT_IDX                                                                                                          
+PK_PAYMENT_CHANNEL               PAYMENT_CHANNEL  NORMAL                 UNIQUE    BUSSEAT_IDX                                                                                                          
+UQ_PAYMENT_CHANNEL_CHANNEL_NAME  PAYMENT_CHANNEL  NORMAL                 UNIQUE    BUSSEAT_IDX                                                                                                          
+IDX_ROUTE_FROM_STOP_ID           ROUTE            NORMAL                 NONUNIQUE BUSSEAT_IDX                                                                                                          
+IDX_ROUTE_TO_STOP_ID             ROUTE            NORMAL                 NONUNIQUE BUSSEAT_IDX                                                                                                          
+PK_ROUTE                         ROUTE            NORMAL                 UNIQUE    BUSSEAT_IDX                                                                                                          
+UQ_ROUTE_ROUTE_NO                ROUTE            NORMAL                 UNIQUE    BUSSEAT_IDX                                                                                                          
+IDX_STOP_DISTRICT_ID             STOP             NORMAL                 NONUNIQUE BUSSEAT_IDX                                                                                                          
+PK_STOP                          STOP             NORMAL                 UNIQUE    BUSSEAT_IDX                                                                                                          
+UQ_STOP_STOP_NAME                STOP             NORMAL                 UNIQUE    BUSSEAT_IDX                                                                                                          
+IDX_TAP_CARD_ID                  TAP              NORMAL                 NONUNIQUE BUSSEAT_IDX                                                                                                          
+IDX_TAP_TRIP_ID                  TAP              NORMAL                 NONUNIQUE BUSSEAT_IDX                                                                                                          
+PK_TAP                           TAP              NORMAL                 UNIQUE    BUSSEAT_IDX                                                                                                          
+IDX_TRIP_BUS_ID                  TRIP             NORMAL                 NONUNIQUE BUSSEAT_IDX                                                                                                          
+IDX_TRIP_DEPARTURE_DAY           TRIP             FUNCTION-BASED NORMAL  NONUNIQUE BUSSEAT_IDX                                                                                                          
+IDX_TRIP_DRIVER_ID               TRIP             NORMAL                 NONUNIQUE BUSSEAT_IDX                                                                                                          
+IDX_TRIP_ROUTE_DEPARTURE         TRIP             NORMAL                 NONUNIQUE BUSSEAT_IDX                                                                                                          
+PK_TRIP                          TRIP             NORMAL                 UNIQUE    BUSSEAT_IDX                                                                                                          
+UQ_TRIP_SOURCE_TRIP_NO           TRIP             NORMAL                 UNIQUE    BUSSEAT_IDX                                                                                                          
+
+43 rows selected.
+
+SQL> 
+SQL> SPOOL OFF

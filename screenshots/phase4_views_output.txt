@@ -1,0 +1,278 @@
+SQL> 
+SQL> -- 1) REPORTING: every boarding with trip, route, bus, driver and card
+SQL> CREATE OR REPLACE VIEW vw_tap_details AS
+  2  SELECT tp.tap_id,
+  3  	    tp.tap_at,
+  4  	    tp.payment_mode,
+  5  	    tp.fare_paid_rwf,
+  6  	    c.card_number,
+  7  	    c.age_group,
+  8  	    t.trip_id,
+  9  	    t.departure_at,
+ 10  	    r.route_no,
+ 11  	    fs.stop_name   AS from_stop,
+ 12  	    ts.stop_name   AS to_stop,
+ 13  	    b.plate_no,
+ 14  	    bt.type_name   AS bus_type,
+ 15  	    o.operator_name,
+ 16  	    d.full_name    AS driver_name
+ 17  FROM   tap tp
+ 18  JOIN   trip t	    ON t.trip_id      = tp.trip_id
+ 19  JOIN   route r	    ON r.route_id     = t.route_id
+ 20  JOIN   stop fs	    ON fs.stop_id     = r.from_stop_id
+ 21  JOIN   stop ts	    ON ts.stop_id     = r.to_stop_id
+ 22  JOIN   bus b	    ON b.bus_id       = t.bus_id
+ 23  JOIN   bus_type bt     ON bt.bus_type_id = b.bus_type_id
+ 24  JOIN   operator o	    ON o.operator_id  = b.operator_id
+ 25  LEFT JOIN driver d     ON d.driver_id    = t.driver_id
+ 26  LEFT JOIN bus_card c   ON c.card_id      = tp.card_id;
+
+View created.
+
+SQL> 
+SQL> -- 2) One row per trip: passengers, places, % full, weekday and hour
+SQL> --    day_of_week: 1 = Monday ... 7 = Sunday (days since the ISO week start)
+SQL> CREATE OR REPLACE VIEW vw_trip_occupancy AS
+  2  SELECT t.trip_id,
+  3  	    t.route_id,
+  4  	    r.route_no,
+  5  	    b.plate_no,
+  6  	    bt.type_name					 AS bus_type,
+  7  	    t.departure_at,
+  8  	    (TRUNC(t.departure_at) - TRUNC(t.departure_at, 'IW')) + 1 AS day_of_week,
+  9  	    TO_NUMBER(TO_CHAR(t.departure_at, 'HH24'))		 AS dep_hour,
+ 10  	    bt.capacity,
+ 11  	    NVL(p.passengers, 0)				 AS passengers,
+ 12  	    NVL(p.revenue_rwf, 0)				 AS revenue_rwf,
+ 13  	    ROUND(100 * NVL(p.passengers, 0) / bt.capacity, 2)	 AS occupancy_pct
+ 14  FROM   trip t
+ 15  JOIN   route r	ON r.route_id	  = t.route_id
+ 16  JOIN   bus b	ON b.bus_id	  = t.bus_id
+ 17  JOIN   bus_type bt ON bt.bus_type_id = b.bus_type_id
+ 18  LEFT JOIN (SELECT trip_id, COUNT(*) AS passengers, SUM(fare_paid_rwf) AS revenue_rwf
+ 19  		FROM   tap
+ 20  		GROUP  BY trip_id) p ON p.trip_id = t.trip_id;
+
+View created.
+
+SQL> 
+SQL> -- 3) SUMMARY: per day and route - trips, passengers, places, revenue
+SQL> CREATE OR REPLACE VIEW vw_daily_route_sales AS
+  2  SELECT TRUNC(departure_at) 				  AS travel_day,
+  3  	    route_no,
+  4  	    COUNT(*)						  AS trips,
+  5  	    SUM(passengers)					  AS passengers,
+  6  	    SUM(capacity)					  AS places_offered,
+  7  	    ROUND(100 * SUM(passengers) / SUM(capacity), 2)	  AS occupancy_pct,
+  8  	    SUM(revenue_rwf)					  AS revenue_rwf
+  9  FROM   vw_trip_occupancy
+ 10  GROUP  BY TRUNC(departure_at), route_no;
+
+View created.
+
+SQL> 
+SQL> -- 4) SUMMARY: per card - money loaded, fares paid, number of boardings
+SQL> CREATE OR REPLACE VIEW vw_card_activity AS
+  2  SELECT c.card_id,
+  3  	    c.card_number,
+  4  	    c.age_group,
+  5  	    c.card_status,
+  6  	    c.balance_rwf,
+  7  	    NVL(tu.topups, 0)	    AS topups,
+  8  	    NVL(tu.loaded_rwf, 0)   AS loaded_rwf,
+  9  	    NVL(tp.boardings, 0)    AS boardings,
+ 10  	    NVL(tp.fares_rwf, 0)    AS fares_rwf
+ 11  FROM   bus_card c
+ 12  LEFT JOIN (SELECT card_id, COUNT(*) AS topups, SUM(amount_rwf) AS loaded_rwf
+ 13  		FROM card_topup GROUP BY card_id) tu ON tu.card_id = c.card_id
+ 14  LEFT JOIN (SELECT card_id, COUNT(*) AS boardings, SUM(fare_paid_rwf) AS fares_rwf
+ 15  		FROM tap WHERE card_id IS NOT NULL GROUP BY card_id) tp ON tp.card_id = c.card_id;
+
+View created.
+
+SQL> 
+SQL> -- 5) PROTECTED (WITH CHECK OPTION): the agent centres work only on
+SQL> --    ACTIVE cards. Through this view nobody can insert a card, or change
+SQL> --    one, so that it is no longer ACTIVE (blocking needs the procedure).
+SQL> CREATE OR REPLACE VIEW vw_active_cards AS
+  2  SELECT card_id, card_number, age_group, balance_rwf, card_status
+  3  FROM   bus_card
+  4  WHERE  card_status = 'ACTIVE'
+  5  WITH CHECK OPTION CONSTRAINT ck_vw_active_cards;
+
+View created.
+
+SQL> 
+SQL> -- 6) PROTECTED (WITH READ ONLY): route list for clerks and analysts;
+SQL> --    they can read it but never change it through this view.
+SQL> CREATE OR REPLACE VIEW vw_route_list AS
+  2  SELECT r.route_id, r.route_no, fs.stop_name AS from_stop, ts.stop_name AS to_stop,
+  3  	    r.distance_km, r.fare_rwf
+  4  FROM   route r
+  5  JOIN   stop fs ON fs.stop_id = r.from_stop_id
+  6  JOIN   stop ts ON ts.stop_id = r.to_stop_id
+  7  WITH READ ONLY CONSTRAINT ro_vw_route_list;
+
+View created.
+
+SQL> 
+SQL> -- ---------------------------------------------------------------------
+SQL> -- Checks
+SQL> -- ---------------------------------------------------------------------
+SQL> SET LINESIZE 200
+SQL> SET PAGESIZE 100
+SQL> 
+SQL> -- All views VALID (expected 6 rows, VALID)
+SQL> COLUMN object_name FORMAT A25
+SQL> SELECT object_name, status FROM user_objects
+  2  WHERE  object_type = 'VIEW' ORDER BY object_name;
+
+OBJECT_NAME               STATUS                                                                                                                                                                        
+------------------------- -------                                                                                                                                                                       
+VW_ACTIVE_CARDS           VALID                                                                                                                                                                         
+VW_CARD_ACTIVITY          VALID                                                                                                                                                                         
+VW_DAILY_ROUTE_SALES      VALID                                                                                                                                                                         
+VW_ROUTE_LIST             VALID                                                                                                                                                                         
+VW_TAP_DETAILS            VALID                                                                                                                                                                         
+VW_TRIP_OCCUPANCY         VALID                                                                                                                                                                         
+
+6 rows selected.
+
+SQL> 
+SQL> -- One query on each view
+SQL> COLUMN from_stop FORMAT A12
+SQL> COLUMN to_stop   FORMAT A16
+SQL> COLUMN fare_rwf  CLEAR
+SQL> SELECT * FROM vw_route_list ORDER BY route_no;
+
+  ROUTE_ID ROUTE_NO   FROM_STOP    TO_STOP          DISTANCE_KM   FARE_RWF                                                                                                                              
+---------- ---------- ------------ ---------------- ----------- ----------                                                                                                                              
+         1 101        Downtown     Remera                     7        230                                                                                                                              
+         2 102        Downtown     Kimironko                 10        300                                                                                                                              
+         3 103        Nyabugogo    Kimironko                 12        360                                                                                                                              
+         4 104        Nyabugogo    Kicukiro Centre           11        330                                                                                                                              
+         5 105        Downtown     Nyanza Kicukiro           12        360                                                                                                                              
+         6 106        Remera       Kabuga                    12        360                                                                                                                              
+         7 107        Downtown     Kanombe                   11        330                                                                                                                              
+         8 108        Nyabugogo    Gikondo                    8        250                                                                                                                              
+         9 109        Downtown     Nyamirambo                 5        180                                                                                                                              
+        10 110        Kimironko    Kinyinya                   6        200                                                                                                                              
+        11 111        Nyabugogo    Gisozi                     5        180                                                                                                                              
+        12 112        Downtown     Kacyiru                    5        180                                                                                                                              
+
+12 rows selected.
+
+SQL> 
+SQL> SELECT tap_id, TO_CHAR(tap_at, 'YYYY-MM-DD HH24:MI') AS tap_at, route_no,
+  2  	    plate_no, payment_mode, fare_paid_rwf
+  3  FROM   vw_tap_details ORDER BY tap_id FETCH FIRST 5 ROWS ONLY;
+
+    TAP_ID TAP_AT           ROUTE_NO   PLATE_NO     PAYMENT_MO FARE_PAID_RWF                                                                                                                            
+---------- ---------------- ---------- ------------ ---------- -------------                                                                                                                            
+         1 2026-11-01 06:28 101        RAC 175 R    BUS_CARD             230                                                                                                                            
+         2 2026-11-01 06:28 101        RAC 175 R    BUS_CARD             230                                                                                                                            
+         3 2026-11-01 06:26 101        RAC 175 R    BUS_CARD             230                                                                                                                            
+         4 2026-11-01 06:27 101        RAC 175 R    BUS_CARD             230                                                                                                                            
+         5 2026-11-01 06:28 101        RAC 175 R    BUS_CARD             230                                                                                                                            
+
+SQL> 
+SQL> SELECT route_no, bus_type, COUNT(*) AS trips,
+  2  	    ROUND(AVG(occupancy_pct), 1) AS avg_occupancy_pct
+  3  FROM   vw_trip_occupancy GROUP BY route_no, bus_type ORDER BY route_no, bus_type;
+
+ROUTE_NO   BUS_TYPE                  TRIPS AVG_OCCUPANCY_PCT                                                                                                                                            
+---------- -------------------- ---------- -----------------                                                                                                                                            
+101        Bus                          99              60.9                                                                                                                                            
+101        Coaster                      72              53.2                                                                                                                                            
+102        Bus                          97              60.9                                                                                                                                            
+102        Coaster                      77              56.9                                                                                                                                            
+103        Bus                         104              49.9                                                                                                                                            
+103        Coaster                      80              48.4                                                                                                                                            
+104        Bus                         114              40.4                                                                                                                                            
+104        Coaster                      54              44.8                                                                                                                                            
+105        Bus                         117              31.4                                                                                                                                            
+105        Coaster                      64              30.2                                                                                                                                            
+106        Bus                          89              29.2                                                                                                                                            
+106        Coaster                      77                26                                                                                                                                            
+107        Bus                         111              29.8                                                                                                                                            
+107        Coaster                      63                33                                                                                                                                            
+108        Bus                         111              38.2                                                                                                                                            
+108        Coaster                      61              33.7                                                                                                                                            
+109        Bus                         100              33.7                                                                                                                                            
+109        Coaster                      69              37.1                                                                                                                                            
+110        Bus                          92              21.3                                                                                                                                            
+110        Coaster                      81              19.6                                                                                                                                            
+111        Bus                         108              23.2                                                                                                                                            
+111        Coaster                      64              26.9                                                                                                                                            
+112        Bus                         100              29.8                                                                                                                                            
+112        Coaster                      71              29.7                                                                                                                                            
+
+24 rows selected.
+
+SQL> 
+SQL> SELECT * FROM vw_daily_route_sales
+  2  WHERE  travel_day = DATE '2026-11-05' ORDER BY route_no;
+
+TRAVEL_DA ROUTE_NO        TRIPS PASSENGERS PLACES_OFFERED OCCUPANCY_PCT REVENUE_RWF                                                                                                                     
+--------- ---------- ---------- ---------- -------------- ------------- -----------                                                                                                                     
+05-NOV-26 101                 5        169            230         73.48       38870                                                                                                                     
+05-NOV-26 102                 5        139            230         60.43       41700                                                                                                                     
+05-NOV-26 103                 8        319            440          72.5      114840                                                                                                                     
+05-NOV-26 104                 8        226            480         47.08       74580                                                                                                                     
+05-NOV-26 105                 5         73            310         23.55       26280                                                                                                                     
+05-NOV-26 106                 7         61            290         21.03       21960                                                                                                                     
+05-NOV-26 107                 5        119            310         38.39       39270                                                                                                                     
+05-NOV-26 108                 8        128            320            40       32000                                                                                                                     
+05-NOV-26 109                 5         66            270         24.44       11880                                                                                                                     
+05-NOV-26 110                 8        113            440         25.68       22600                                                                                                                     
+05-NOV-26 111                 6        143            420         34.05       25740                                                                                                                     
+05-NOV-26 112                 7         79            370         21.35       14220                                                                                                                     
+
+12 rows selected.
+
+SQL> 
+SQL> SELECT card_number, topups, loaded_rwf, boardings, fares_rwf
+  2  FROM   vw_card_activity ORDER BY boardings DESC FETCH FIRST 5 ROWS ONLY;
+
+CARD_NUMBER      TOPUPS LOADED_RWF  BOARDINGS  FARES_RWF                                                                                                                                                
+------------ ---------- ---------- ---------- ----------                                                                                                                                                
+TG7592981900          1      10000         61      16880                                                                                                                                                
+TG9116103471          1       1000         61      16720                                                                                                                                                
+TG9328933900          3      18000         61      17300                                                                                                                                                
+TG7556101306          1       3000         61      16760                                                                                                                                                
+TG3977668488          2       4000         60      17560                                                                                                                                                
+
+SQL> 
+SQL> -- expected 900
+SQL> SELECT COUNT(*) AS active_cards FROM vw_active_cards;
+
+ACTIVE_CARDS                                                                                                                                                                                            
+------------                                                                                                                                                                                            
+         900                                                                                                                                                                                            
+
+SQL> 
+SQL> -- The protected views refuse bad changes
+SQL> --   WITH READ ONLY   -> ORA-42399
+SQL> UPDATE vw_route_list SET fare_rwf = 1 WHERE route_no = '101';
+UPDATE vw_route_list SET fare_rwf = 1 WHERE route_no = '101'
+                         *
+ERROR at line 1:
+ORA-42399: cannot perform a DML operation on a read-only view 
+Help: https://docs.oracle.com/error-help/db/ora-42399/ 
+
+
+SQL> --   WITH CHECK OPTION -> ORA-01402
+SQL> UPDATE vw_active_cards SET card_status = 'LOST' WHERE ROWNUM = 1;
+UPDATE vw_active_cards SET card_status = 'LOST' WHERE ROWNUM = 1
+       *
+ERROR at line 1:
+ORA-01402: view WITH CHECK OPTION where-clause violation 
+Help: https://docs.oracle.com/error-help/db/ora-01402/ 
+
+
+SQL> ROLLBACK;
+
+Rollback complete.
+
+SQL> 
+SQL> SPOOL OFF
