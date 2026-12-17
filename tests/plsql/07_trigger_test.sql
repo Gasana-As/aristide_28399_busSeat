@@ -1,6 +1,6 @@
 /* =====================================================================
    Student : DUSHIMIMANA GASANA Aristide      ID : 28399     Group : B
-   File    : plsql/tests/07_trigger_test.sql               (Phase VI)
+   File    : tests/plsql/07_trigger_test.sql               (Phase VI)
    Purpose : 1) TODAY (a weekday)      -> route, bus, driver changes DENIED
              2) a HOLIDAY (25-Dec)     -> DENIED
              3) a SATURDAY (19-Dec)    -> ALLOWED; the compound trigger

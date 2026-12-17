@@ -1,6 +1,6 @@
 /* =====================================================================
    Student : DUSHIMIMANA GASANA Aristide      ID : 28399     Group : B
-   File    : plsql/tests/06_holiday_audit_test.sql         (Phase VI)
+   File    : tests/plsql/06_holiday_audit_test.sql         (Phase VI)
    Purpose : 1) the rule on different days
              2) the AUTONOMOUS audit row survives a ROLLBACK
    ===================================================================== */

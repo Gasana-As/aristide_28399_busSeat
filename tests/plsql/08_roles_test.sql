@@ -1,6 +1,6 @@
 /* =====================================================================
    Student : DUSHIMIMANA GASANA Aristide      ID : 28399     Group : B
-   File    : plsql/tests/08_roles_test.sql                 (Phase VI)
+   File    : tests/plsql/08_roles_test.sql                 (Phase VI)
    Run as  : aristide_admin (the script logs in as the clerk, then the
              analyst, and ends logged in as aristide_admin again)
    Purpose : Show what each role CAN and CANNOT do.

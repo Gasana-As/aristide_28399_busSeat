@@ -2,7 +2,7 @@
    Student : DUSHIMIMANA GASANA Aristide      ID : 28399     Group : B
    Project : BusSeat - Kigali Bus Card and Boarding System
    PDB     : b_28399_aristide_busseat_db
-   File    : plsql/performance/02_trace_results.sql        (Phase VI)
+   File    : trace/02_trace_results.sql        (Phase VI)
    Purpose : Read the results of 01_trace_session.sql INSIDE Oracle.
              (tkprof.exe was blocked by Windows Smart App Control on
              this laptop, so the same figures TKPROF prints are read

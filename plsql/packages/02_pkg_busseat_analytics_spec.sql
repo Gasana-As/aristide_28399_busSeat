@@ -2,7 +2,7 @@
    Student : DUSHIMIMANA GASANA Aristide      ID : 28399     Group : B
    Project : BusSeat - Kigali Bus Card and Boarding System
    PDB     : b_28399_aristide_busseat_db
-   File    : plsql/package/02_pkg_busseat_analytics_spec.sql (Phase V)
+   File    : plsql/packages/02_pkg_busseat_analytics_spec.sql (Phase V)
    Purpose : PACKAGE SPECIFICATION = what other code may call.
    Innovation: LOW-OCCUPANCY RISK SCORE per route and hour.
      risk_score = 100 - average % full of the trips in that slot

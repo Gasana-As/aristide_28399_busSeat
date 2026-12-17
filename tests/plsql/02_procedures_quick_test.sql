@@ -1,6 +1,6 @@
 /* =====================================================================
    Student : DUSHIMIMANA GASANA Aristide      ID : 28399     Group : B
-   File    : plsql/tests/02_procedures_quick_test.sql      (Phase V)
+   File    : tests/plsql/02_procedures_quick_test.sql      (Phase V)
    Purpose : One quick run of each procedure on card TG1479208041 and
              trip 1. The full normal / edge / invalid tests are Step 5.
    Note    : run it ONCE. A second run says the test card TG2839900001

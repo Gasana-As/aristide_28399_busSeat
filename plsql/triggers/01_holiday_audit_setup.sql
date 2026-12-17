@@ -2,7 +2,7 @@
    Student : DUSHIMIMANA GASANA Aristide      ID : 28399     Group : B
    Project : BusSeat - Kigali Bus Card and Boarding System
    PDB     : b_28399_aristide_busseat_db
-   File    : plsql/security/01_holiday_audit_setup.sql     (Phase VI)
+   File    : plsql/triggers/01_holiday_audit_setup.sql     (Phase VI)
    Purpose : Base for the business rule
      "Staff may NOT change the network data (routes, buses, drivers)
       on WEEKDAYS (Mon-Fri) or on PUBLIC HOLIDAYS. Changes are made

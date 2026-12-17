@@ -1,0 +1,122 @@
+SQL> @C:\Users\HP\Documents\aristide_28399_busSeat\trace\02_trace_results.sql
+SQL> /* =====================================================================
+SQL> 	Student : DUSHIMIMANA GASANA Aristide	   ID : 28399	  Group : B
+SQL> 	Project : BusSeat - Kigali Bus Card and Boarding System
+SQL> 	PDB	: b_28399_aristide_busseat_db
+SQL> 	File	: trace/02_trace_results.sql	    (Phase VI)
+SQL> 	Purpose : Read the results of 01_trace_session.sql INSIDE Oracle.
+SQL> 		  (tkprof.exe was blocked by Windows Smart App Control on
+SQL> 		  this laptop, so the same figures TKPROF prints are read
+SQL> 		  from V$SQL, DBMS_XPLAN and the trace file itself.)
+SQL> 	  1. V$SQL	    - executions, blocks read, time  (= TKPROF totals)
+SQL> 	  2. DBMS_XPLAN     - the real plan used	     (= TKPROF Row Source)
+SQL> 	  3. trace file     - proof the trace was written, read with SQL
+SQL> 	===================================================================== */
+SQL> SET LINESIZE 200
+SQL> SET PAGESIZE 100
+SQL> SET FEEDBACK OFF
+SQL> SET VERIFY OFF
+SQL> 
+SQL> COLUMN test	  FORMAT A16
+SQL> COLUMN sql_text	  FORMAT A45
+SQL> COLUMN executions	  FORMAT 99999	 HEADING EXECS
+SQL> COLUMN buffer_gets   FORMAT 9999999 HEADING BLOCKS_READ
+SQL> COLUMN gets_per_exec FORMAT 99999	 HEADING BLOCKS_PER_EXEC
+SQL> COLUMN elapsed_ms	  FORMAT 99999.9 HEADING ELAPSED_MS
+SQL> COLUMN ms_per_exec   FORMAT 999.999 HEADING MS_PER_EXEC
+SQL> 
+SQL> PROMPT ===== 1. The two queries compared (like the TKPROF totals)
+===== 1. The two queries compared (like the TKPROF totals)
+SQL> SELECT CASE WHEN sql_text LIKE '%+ 0%' THEN 'B  full scan' ELSE 'A  index' END AS test,
+  2  	    SUBSTR(sql_text, 1, 45)		       AS sql_text,
+  3  	    executions,
+  4  	    buffer_gets,
+  5  	    ROUND(buffer_gets / NULLIF(executions,0))	AS gets_per_exec,
+  6  	    ROUND(elapsed_time / 1000, 1)		AS elapsed_ms,
+  7  	    ROUND(elapsed_time / 1000 / NULLIF(executions,0), 3) AS ms_per_exec
+  8  FROM   v$sql
+  9  WHERE  UPPER(sql_text) LIKE 'SELECT COUNT(*) FROM TAP WHERE CARD_ID%'
+ 10  ORDER  BY test;
+
+TEST             SQL_TEXT                                       EXECS BLOCKS_READ BLOCKS_PER_EXEC ELAPSED_MS MS_PER_EXEC                                                                                
+---------------- --------------------------------------------- ------ ----------- --------------- ---------- -----------                                                                                
+A  index         SELECT COUNT(*) FROM TAP WHERE CARD_ID = :B1     200         403               2       21.2        .106                                                                                
+B  full scan     SELECT COUNT(*) FROM TAP WHERE CARD_ID + 0 =     200       49411             247     1388.9       6.944                                                                                
+SQL> 
+SQL> PROMPT
+
+SQL> PROMPT ===== 2a. Plan of A (index)
+===== 2a. Plan of A (index)
+SQL> COLUMN sid_a NEW_VALUE v_sql_a NOPRINT
+SQL> SELECT MIN(sql_id) AS sid_a FROM v$sql
+  2  WHERE  UPPER(sql_text) LIKE 'SELECT COUNT(*) FROM TAP WHERE CARD_ID = %';
+
+                                                                                                                                                                                                        
+                                                                                                                                                                                                        
+SQL> SELECT plan_table_output FROM TABLE(DBMS_XPLAN.DISPLAY_CURSOR('&v_sql_a', NULL, 'BASIC +ROWS'));
+
+PLAN_TABLE_OUTPUT                                                                                                                                                                                       
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+EXPLAINED SQL STATEMENT:                                                                                                                                                                                
+------------------------                                                                                                                                                                                
+SELECT COUNT(*) FROM TAP WHERE CARD_ID = :B1                                                                                                                                                            
+                                                                                                                                                                                                        
+Plan hash value: 2133144264                                                                                                                                                                             
+                                                                                                                                                                                                        
+-----------------------------------------------------                                                                                                                                                   
+| Id  | Operation         | Name            | Rows  |                                                                                                                                                   
+-----------------------------------------------------                                                                                                                                                   
+|   0 | SELECT STATEMENT  |                 |       |                                                                                                                                                   
+|   1 |  SORT AGGREGATE   |                 |     1 |                                                                                                                                                   
+|   2 |   INDEX RANGE SCAN| IDX_TAP_CARD_ID |    42 |                                                                                                                                                   
+-----------------------------------------------------                                                                                                                                                   
+                                                                                                                                                                                                        
+SQL> 
+SQL> PROMPT ===== 2b. Plan of B (full scan)
+===== 2b. Plan of B (full scan)
+SQL> COLUMN sid_b NEW_VALUE v_sql_b NOPRINT
+SQL> SELECT MIN(sql_id) AS sid_b FROM v$sql
+  2  WHERE  UPPER(sql_text) LIKE 'SELECT COUNT(*) FROM TAP WHERE CARD_ID + 0%';
+
+                                                                                                                                                                                                        
+                                                                                                                                                                                                        
+SQL> SELECT plan_table_output FROM TABLE(DBMS_XPLAN.DISPLAY_CURSOR('&v_sql_b', NULL, 'BASIC +ROWS'));
+
+PLAN_TABLE_OUTPUT                                                                                                                                                                                       
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+EXPLAINED SQL STATEMENT:                                                                                                                                                                                
+------------------------                                                                                                                                                                                
+SELECT COUNT(*) FROM TAP WHERE CARD_ID + 0 = :B1                                                                                                                                                        
+                                                                                                                                                                                                        
+Plan hash value: 90998487                                                                                                                                                                               
+                                                                                                                                                                                                        
+-------------------------------------------                                                                                                                                                             
+| Id  | Operation          | Name | Rows  |                                                                                                                                                             
+-------------------------------------------                                                                                                                                                             
+|   0 | SELECT STATEMENT   |      |       |                                                                                                                                                             
+|   1 |  SORT AGGREGATE    |      |     1 |                                                                                                                                                             
+|   2 |   TABLE ACCESS FULL| TAP  |    42 |                                                                                                                                                             
+-------------------------------------------                                                                                                                                                             
+                                                                                                                                                                                                        
+SQL> 
+SQL> PROMPT ===== 3. The trace file, read with SQL (first lines about our two queries)
+===== 3. The trace file, read with SQL (first lines about our two queries)
+SQL> COLUMN trace_filename FORMAT A40
+SQL> COLUMN line_number    FORMAT 99999
+SQL> COLUMN payload	   FORMAT A110
+SQL> SELECT trace_filename, line_number, SUBSTR(payload, 1, 110) AS payload
+  2  FROM   v$diag_trace_file_contents
+  3  WHERE  trace_filename LIKE '%BUSSEAT_28399%'
+  4  AND    UPPER(payload) LIKE '%FROM TAP WHERE CARD_ID%'
+  5  ORDER  BY line_number
+  6  FETCH FIRST 4 ROWS ONLY;
+
+TRACE_FILENAME                           LINE_NUMBER PAYLOAD                                                                                                                                            
+---------------------------------------- ----------- --------------------------------------------------------------------------------------------------------------                                     
+free_ora_23488_BUSSEAT_28399.trc                  89 SELECT COUNT(*) FROM TAP WHERE CARD_ID = :B1                                                                                                       
+free_ora_23488_BUSSEAT_28399.trc                 405 SELECT COUNT(*) FROM TAP WHERE CARD_ID + 0 = :B1                                                                                                   
+free_ora_23488_BUSSEAT_28399.trc                1335 SELECT COUNT(*) FROM TAP WHERE CARD_ID = :B1                                                                                                       
+free_ora_23488_BUSSEAT_28399.trc                1642 SELECT COUNT(*) FROM TAP WHERE CARD_ID + 0 = :B1                                                                                                   
+SQL> 
+SQL> SET FEEDBACK ON
+SQL> SPOOL OFF

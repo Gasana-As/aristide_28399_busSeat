@@ -2,7 +2,7 @@
    Student : DUSHIMIMANA GASANA Aristide      ID : 28399     Group : B
    Project : BusSeat - Kigali Bus Card and Boarding System
    PDB     : b_28399_aristide_busseat_db
-   File    : plsql/tests/05_full_tests.sql                 (Phase V)
+   File    : tests/plsql/05_full_tests.sql                 (Phase V)
    Purpose : Full tests of the functions, procedures and package.
              NORMAL  = everyday use works
              EDGE    = limits (100 / 100,000 RWF, group of 10,

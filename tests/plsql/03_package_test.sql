@@ -1,6 +1,6 @@
 /* =====================================================================
    Student : DUSHIMIMANA GASANA Aristide      ID : 28399     Group : B
-   File    : plsql/tests/03_package_test.sql               (Phase V)
+   File    : tests/plsql/03_package_test.sql               (Phase V)
    Purpose : Run the package and show the risk results.
    ===================================================================== */
 SET SERVEROUTPUT ON

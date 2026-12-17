@@ -2,7 +2,7 @@
    Student : DUSHIMIMANA GASANA Aristide      ID : 28399     Group : B
    Project : BusSeat - Kigali Bus Card and Boarding System
    PDB     : b_28399_aristide_busseat_db
-   File    : plsql/package/01_route_hour_stats_table.sql   (Phase V)
+   File    : plsql/packages/01_route_hour_stats_table.sql   (Phase V)
    Purpose : Table filled by pkg_busseat_analytics.pr_refresh_stats:
              one row per route and departure hour, with the
              low-occupancy RISK SCORE (the project's innovation).

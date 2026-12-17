@@ -2,7 +2,7 @@
    Student : DUSHIMIMANA GASANA Aristide      ID : 28399     Group : B
    Project : BusSeat - Kigali Bus Card and Boarding System
    PDB     : b_28399_aristide_busseat_db
-   File    : plsql/package/03_pkg_busseat_analytics_body.sql (Phase V)
+   File    : plsql/packages/03_pkg_busseat_analytics_body.sql (Phase V)
    Purpose : PACKAGE BODY = how it is done.
      - explicit cursor c_slots (OPEN / FETCH / CLOSE)
      - BULK COLLECT ... LIMIT 100 (reads 100 rows per trip to the DB)

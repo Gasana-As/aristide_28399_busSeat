@@ -2,7 +2,7 @@
    Student : DUSHIMIMANA GASANA Aristide      ID : 28399     Group : B
    Project : BusSeat - Kigali Bus Card and Boarding System
    PDB     : b_28399_aristide_busseat_db
-   File    : plsql/performance/01_trace_session.sql        (Phase VI)
+   File    : trace/01_trace_session.sql        (Phase VI)
    Purpose : SQL TRACE + TKPROF - measure, don't guess.
      The same question "how many taps did this card make?" is asked
      100 times in two ways:

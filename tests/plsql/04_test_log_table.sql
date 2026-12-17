@@ -2,7 +2,7 @@
    Student : DUSHIMIMANA GASANA Aristide      ID : 28399     Group : B
    Project : BusSeat - Kigali Bus Card and Boarding System
    PDB     : b_28399_aristide_busseat_db
-   File    : plsql/tests/04_test_log_table.sql             (Phase V)
+   File    : tests/plsql/04_test_log_table.sql             (Phase V)
    Purpose : Every test result is saved here (proof for the examiner).
    ===================================================================== */
 DROP TABLE IF EXISTS plsql_test_log PURGE;

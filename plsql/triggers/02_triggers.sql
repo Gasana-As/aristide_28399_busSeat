@@ -2,7 +2,7 @@
    Student : DUSHIMIMANA GASANA Aristide      ID : 28399     Group : B
    Project : BusSeat - Kigali Bus Card and Boarding System
    PDB     : b_28399_aristide_busseat_db
-   File    : plsql/security/02_triggers.sql                (Phase VI)
+   File    : plsql/triggers/02_triggers.sql                (Phase VI)
    Purpose : Enforce the rule "no change to routes, buses, drivers on
              weekdays or public holidays", and audit every attempt.
      pkg_clock            - test clock: lets the test pretend it is a
